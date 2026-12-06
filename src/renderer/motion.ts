@@ -86,12 +86,13 @@ type CurlParameters = {
   hostRect: DOMRect
   direction: -1 | 1
   single: boolean
+  textZoom: number
   artwork: Artwork
   signal: AbortSignal
 }
 
 export async function curlPage(host: HTMLElement, parameters: CurlParameters) {
-  const { rect, hostRect, direction, single, artwork, signal } = parameters
+  const { rect, hostRect, direction, single, textZoom, artwork, signal } = parameters
   const width = rect.width
   const height = rect.height
   const spine = direction > 0 ? 0 : width
@@ -111,6 +112,7 @@ export async function curlPage(host: HTMLElement, parameters: CurlParameters) {
     const backside = index > layers / 2
     const art = backside ? artwork.back : artwork.face
     const content = art ? art.cloneNode(true) as HTMLElement : node('div', 'paper-fill')
+    if (art) content.style.zoom = String(textZoom)
     if (backside) content.classList.add('reverse-paper')
     const light = node('div', 'curl-light')
     strip.append(content, light)

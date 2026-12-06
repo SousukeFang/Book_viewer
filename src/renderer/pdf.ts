@@ -64,7 +64,7 @@ class PdfReader implements DocumentReader {
 
   private page(index: number, layout: Geometry) {
     const density = Math.min(window.devicePixelRatio, 3)
-    const key = `${index}:${layout.width}:${layout.height}:${density}`
+    const key = `${index}:${layout.width}:${layout.height}:${layout.heightScale ?? 0}:${density}`
     const existing = this.cache.get(key)
     if (existing) {
       this.cache.delete(key)
@@ -74,7 +74,9 @@ class PdfReader implements DocumentReader {
 
     const loading = this.pdf.getPage(index + 1).then(async page => {
       const natural = page.getViewport({ scale: 1 })
-      const fit = Math.min(layout.width / natural.width, layout.height / natural.height)
+      const fit = layout.heightScale === undefined
+        ? Math.min(layout.width / natural.width, layout.height / natural.height)
+        : layout.height * layout.heightScale / natural.height
       const pixels = Math.min(fit * density, 4096 / Math.max(natural.width, natural.height))
       const viewport = page.getViewport({ scale: pixels })
       const canvas = document.createElement('canvas')
@@ -82,18 +84,24 @@ class PdfReader implements DocumentReader {
       canvas.height = Math.max(1, Math.floor(viewport.height))
       canvas.style.width = `${natural.width * fit}px`
       canvas.style.height = `${natural.height * fit}px`
+      const entry = this.cache.get(key)
+      if (entry?.loading === loading) {
+        const actualPixels = canvas.width * canvas.height
+        this.cachedPixels += actualPixels - entry.pixels
+        entry.pixels = actualPixels
+        this.trimCache()
+      }
       await page.render({ canvas, viewport, background: '#ffffff' }).promise
       return { canvas, label: `第 ${index + 1} 页` }
     }).catch(error => {
       if (this.cache.get(key)?.loading === loading) this.drop(key)
       throw error
     })
-    const pixels = Math.min(4096, Math.ceil(layout.width * density)) * Math.min(4096, Math.ceil(layout.height * density))
+    const pixels = Math.min(4096, Math.ceil(layout.width * (layout.heightScale ?? 1) * density)) *
+      Math.min(4096, Math.ceil(layout.height * (layout.heightScale ?? 1) * density))
     this.cache.set(key, { loading, pixels })
     this.cachedPixels += pixels
-    while (this.cache.size > 8 || (this.cache.size > 2 && this.cachedPixels > 18 * 1024 ** 2)) {
-      this.drop(this.cache.keys().next().value!)
-    }
+    this.trimCache()
     return loading
   }
 
@@ -101,6 +109,12 @@ class PdfReader implements DocumentReader {
     const entry = this.cache.get(key)
     if (entry) this.cachedPixels -= entry.pixels
     this.cache.delete(key)
+  }
+
+  private trimCache() {
+    while (this.cache.size > 8 || (this.cache.size > 2 && this.cachedPixels > 18 * 1024 ** 2)) {
+      this.drop(this.cache.keys().next().value!)
+    }
   }
 
   async spread(locator: Locator, layout: Geometry) {

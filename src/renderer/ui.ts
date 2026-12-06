@@ -1,6 +1,6 @@
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, Bell, BookMarked, BookOpen, Bookmark, Check,
-  ChevronLeft, ChevronRight, Columns2, FileText, FolderOpen, LayoutGrid, LibraryBig, List, Maximize, Plus, Search,
+  ChevronLeft, ChevronRight, Columns2, FileText, FolderOpen, LayoutGrid, LibraryBig, List, Maximize, Minus, Plus, Search,
   Settings2, X, createElement,
 } from 'lucide'
 import type { Book } from './model'
@@ -10,7 +10,7 @@ const glyphs = {
   book: BookOpen, bookmark: Bookmark, check: Check, previous: ChevronLeft, next: ChevronRight,
   columns: Columns2, file: FileText, folder: FolderOpen, shelf: LibraryBig,
   grid: LayoutGrid, list: List,
-  fullscreen: Maximize, plus: Plus, search: Search, settings: Settings2, close: X,
+  fullscreen: Maximize, plus: Plus, minus: Minus, search: Search, settings: Settings2, close: X,
 }
 type IconName = keyof typeof glyphs
 

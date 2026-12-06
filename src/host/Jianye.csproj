@@ -10,7 +10,7 @@
     <AssemblyName>Jianye Reader</AssemblyName>
     <ApplicationIcon>../../packaging/jianye.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>

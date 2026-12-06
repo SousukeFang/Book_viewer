@@ -100,8 +100,9 @@ function renderLibrary() {
   top.append(header)
 
   const main = node('main', 'library-main')
-  const recent = snapshot.books.filter(book => snapshot.reading[book.id]?.openedAt)
-    .sort((a, b) => snapshot.reading[b.id].openedAt - snapshot.reading[a.id].openedAt)[0]
+  const openedAt = (book: Book) => snapshot.reading[book.id]?.openedAt ?? 0
+  const sorted = snapshot.books.toSorted((a, b) => openedAt(b) - openedAt(a) || b.addedAt - a.addedAt)
+  const recent = sorted[0] && openedAt(sorted[0]) > 0 ? sorted[0] : undefined
   const featured = recent ?? snapshot.books.find(book => book.id === 'guide') ?? snapshot.books[0]
   if (featured) {
     const hero = node('section', 'resume')
@@ -171,8 +172,9 @@ function renderLibrary() {
     listButton.setAttribute('aria-pressed', String(view === 'list'))
     releaseShelfEntries(grid)
     grid.replaceChildren()
-    const books = snapshot.books.filter(book => (filter === 'all' || filter === book.format) &&
-      book.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+    const search = query.trim().toLocaleLowerCase()
+    const books = sorted.filter(book => (filter === 'all' || filter === book.format) &&
+      book.title.toLocaleLowerCase().includes(search))
     if (!books.length) {
       const empty = node('div', 'empty')
       empty.append(icon('shelf'), node('p', '', query ? '没有符合搜索条件的书籍' : '这个格式还没有导入书籍'))
@@ -403,6 +405,9 @@ class Reader {
   private readonly back = button('上一页', 'previous', () => this.turn(-1))
   private readonly forward = button('下一页', 'next', () => this.turn(1))
   private readonly mark = button('添加书签', 'bookmark', () => void this.toggleBookmark())
+  private readonly zoomOut = button('缩小', 'minus', () => this.changeZoom(-1))
+  private readonly zoomIn = button('放大', 'plus', () => this.changeZoom(1))
+  private readonly zoomReset = node('button', 'zoom-reset', '100%')
   private readonly observer = new ResizeObserver(() => this.refresh())
   private readonly motion = new AbortController()
   private openedFromHero = false
@@ -410,6 +415,10 @@ class Reader {
   private displayed: HTMLElement[] = []
   private anchor: Locator
   private geometry?: Geometry
+  private slotWidth = 0
+  private slotHeight = 0
+  private zoom = 100
+  private zoomPoint?: { x: number; y: number }
   private busy = false
   private disposed = false
   private pendingRefresh = false
@@ -429,7 +438,14 @@ class Reader {
     const title = node('div', 'reader-title')
     title.append(button('返回书库', 'back', () => void exitReader()), node('strong', '', book.title))
     const actions = node('div', 'reader-actions')
-    actions.append(this.hdrStatus, this.mark, button('书签列表', 'marked', () => this.showBookmarks()),
+    const zoomControls = node('div', 'reader-zoom')
+    zoomControls.setAttribute('role', 'group')
+    zoomControls.setAttribute('aria-label', '阅读缩放')
+    this.zoomReset.type = 'button'
+    this.zoomReset.addEventListener('click', () => this.changeZoom(0))
+    this.updateZoomLabel()
+    zoomControls.append(this.zoomOut, this.zoomReset, this.zoomIn)
+    actions.append(zoomControls, this.hdrStatus, this.mark, button('书签列表', 'marked', () => this.showBookmarks()),
       button('设置', 'settings', showSettings))
     tools.append(title, actions)
     top.append(tools)
@@ -450,6 +466,12 @@ class Reader {
       this.pointer = undefined
       this.recheckPointer()
     })
+    this.view.addEventListener('wheel', event => {
+      if (!event.ctrlKey || event.deltaY === 0) return
+      event.preventDefault()
+      this.changeZoom(event.deltaY < 0 ? 1 : -1, { x: event.clientX, y: event.clientY })
+    }, { passive: false })
+    this.bindPan()
   }
 
   async start(jacket: HTMLElement) {
@@ -495,8 +517,46 @@ class Reader {
     const available = this.view.clientWidth
     const selected = snapshot.settings.layout
     const count = selected === 'spread' || (selected === 'auto' && available >= 1000) ? 2 : 1
-    const width = Math.min(count === 1 ? 1050 : 1000, Math.floor((available - (count === 1 ? 44 : 68)) / count))
-    return { count, width, height: Math.max(320, this.view.clientHeight - 42) }
+    return { count, width: Math.floor(available / count), height: this.view.clientHeight, heightScale: this.zoom / 100 }
+  }
+
+  private updateZoomLabel() {
+    this.zoomReset.textContent = `${this.zoom}%`
+    this.zoomReset.title = '恢复满高（0）'
+    this.zoomReset.setAttribute('aria-label', `当前缩放 ${this.zoom}%，恢复满高`)
+    this.zoomOut.disabled = this.zoom === 50
+    this.zoomIn.disabled = this.zoom === 250
+  }
+
+  changeZoom(direction: -1 | 0 | 1, point?: { x: number; y: number }) {
+    const value = direction === 0 ? 100 : Math.min(250, Math.max(50, this.zoom + direction * 10))
+    if (value === this.zoom) return
+    this.zoom = value
+    this.zoomPoint = point
+    this.updateZoomLabel()
+    this.refresh()
+  }
+
+  private bindPan() {
+    const stage = this.stage
+    let drag: { id: number; x: number; y: number; left: number; top: number } | undefined
+    stage.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || event.pointerType !== 'mouse' ||
+          (stage.scrollWidth <= stage.clientWidth && stage.scrollHeight <= stage.clientHeight)) return
+      event.preventDefault()
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop }
+      stage.setPointerCapture(event.pointerId)
+      this.view.dataset.dragging = 'true'
+    })
+    stage.addEventListener('pointermove', event => {
+      if (!drag || drag.id !== event.pointerId) return
+      stage.scrollLeft = drag.left + drag.x - event.clientX
+      stage.scrollTop = drag.top + drag.y - event.clientY
+    })
+    stage.addEventListener('lostpointercapture', () => {
+      drag = undefined
+      delete this.view.dataset.dragging
+    })
   }
 
   refresh() {
@@ -524,7 +584,7 @@ class Reader {
     }
   }
 
-  private async pageView(page: Page, hdr: boolean) {
+  private async pageView(page: Page, hdr: boolean, zoom: number) {
     const face = node('div', 'page-face')
     face.setAttribute('aria-label', page.label)
     if (page.canvas) {
@@ -538,7 +598,11 @@ class Reader {
         face.append(canvas)
       }
     }
-    if (page.content) face.append(page.content.cloneNode(true))
+    if (page.content) {
+      const content = page.content.cloneNode(true) as HTMLElement
+      content.style.zoom = String(zoom)
+      face.append(content)
+    }
     return face
   }
 
@@ -582,7 +646,8 @@ class Reader {
         this.spreadNode.append(layer)
         await Promise.all([
           curlPage(this.spreadNode, {
-            rect, hostRect, direction, single: this.geometry?.count === 1, artwork, signal,
+            rect, hostRect, direction, single: this.geometry?.count === 1,
+            textZoom: this.geometry?.heightScale ?? 1, artwork, signal,
           }),
           play(layer, [
             { opacity: 1, offset: 0 }, { opacity: 1, offset: .92 }, { opacity: 0, offset: .95 }, { opacity: 0 },
@@ -615,30 +680,48 @@ class Reader {
     clearTimeout(this.warmTimer)
     try {
       const layout = this.layout()
+      const zoom = layout.heightScale ?? 1
+      const point = this.zoomPoint
+      this.zoomPoint = undefined
       const spread = await this.source.spread(position, layout)
       if (this.disposed) return
       // HDR enhancement is available in the light theme when the display and GPU support it.
       const useHdr = this.book.format === 'pdf' && snapshot.settings.hdr === 'auto' &&
         document.documentElement.dataset.theme === 'light' && hdrDisplay.matches
       const faces: HTMLElement[] = []
-      for (const page of spread.pages) faces.push(await this.pageView(page, useHdr))
+      for (const page of spread.pages) faces.push(await this.pageView(page, useHdr, zoom))
       if (this.disposed) { this.clearPrevious(faces); return }
       const previousGeometry = this.geometry
+      const previousRect = this.spreadNode.getBoundingClientRect()
+      const focal = point ?? { x: this.stage.clientWidth / 2, y: this.stage.clientHeight / 2 }
+      const focusX = previousRect.width ? (focal.x - previousRect.left) / previousRect.width : .5
+      const focusY = previousRect.height ? (focal.y - previousRect.top) / previousRect.height : .5
+      const widths = spread.pages.flatMap(page => page.canvas ? [parseFloat(page.canvas.style.width)] : [])
+      const width = widths.length ? Math.max(...widths) : layout.width * zoom
+      const height = layout.height * zoom
+      const sameGeometry = previousGeometry?.count === layout.count && this.slotWidth === width && this.slotHeight === height
       this.geometry = layout
+      this.slotWidth = width
+      this.slotHeight = height
       this.spreadNode.dataset.count = String(layout.count)
-      this.spreadNode.style.setProperty('--page-width', `${layout.width}px`)
-      this.spreadNode.style.setProperty('--page-height', `${layout.height}px`)
+      this.spreadNode.style.setProperty('--page-width', `${width}px`)
+      this.spreadNode.style.setProperty('--page-height', `${height}px`)
       const slots = faces.map(face => {
         const slot = node('div', 'page-slot')
         slot.append(face)
         return slot
       })
       if (layout.count === 2 && slots.length === 1) slots.push(node('div', 'page-slot placeholder'))
-      const sameGeometry = previousGeometry?.width === layout.width && previousGeometry?.height === layout.height &&
-        previousGeometry.count === layout.count
       const direction = sameGeometry ? reason === 'next' ? 1 : reason === 'previous' ? -1 : undefined : undefined
       await this.showSpread(spread, faces, slots, direction)
       if (this.disposed || this.motion.signal.aborted) return
+      if (reason === 'refresh') {
+        this.stage.scrollLeft = width * layout.count * focusX - focal.x
+        this.stage.scrollTop = height * focusY - focal.y
+      } else {
+        if (!sameGeometry) this.stage.scrollLeft = (width * layout.count - this.stage.clientWidth) / 2
+        this.stage.scrollTop = 0
+      }
       this.current = spread
       this.status.textContent = spread.label
       this.status.title = spread.label
@@ -652,8 +735,15 @@ class Reader {
       if (reason !== 'refresh') {
         this.anchor = spread.locator
         const id = this.book.id
+        const position = {
+          bookmarks: snapshot.reading[id]?.bookmarks ?? [],
+          locator: spread.locator, progress: spread.progress, openedAt: Date.now(),
+        }
+        snapshot.reading[id] = position
         void api.updateReading(id, { kind: 'position', locator: spread.locator, progress: spread.progress })
-          .then(reading => { snapshot.reading[id] = reading })
+          .then(reading => {
+            if (snapshot.reading[id] === position) snapshot.reading[id] = reading
+          })
           .catch(error => announce(`保存阅读进度失败：${message(error)}`, 5500))
       }
       this.syncBookmark()
@@ -761,7 +851,13 @@ document.addEventListener('keydown', event => {
     void api.toggleFullscreen()
     return
   }
-  if (dialog?.open || !reader || opening || closing || event.altKey || event.ctrlKey || event.metaKey) return
+  if (dialog?.open || !reader || opening || closing || event.altKey || event.metaKey) return
+  if (key === '+' || key === '=' || key === '-' || key === '0') {
+    event.preventDefault()
+    reader.changeZoom(key === '-' ? -1 : key === '0' ? 0 : 1)
+    return
+  }
+  if (event.ctrlKey) return
   if (key === 'escape') {
     event.preventDefault()
     void exitReader()

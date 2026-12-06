@@ -123,6 +123,20 @@ try {
   if (upgrade) {
     await until(() => evaluate("window.__motions.includes('book-transition') && !document.querySelector('.book-transition')"),
       'finished book opening animation')
+    const fillsHeight = `[...document.querySelectorAll('.pdf-page')].every(page => {
+      const rect = page.getBoundingClientRect();
+      return Math.abs(rect.top) < 1 && Math.abs(rect.bottom - innerHeight) < 1 &&
+        Math.abs(rect.width / rect.height - page.width / page.height) < .003;
+    })`
+    assert.equal(await evaluate(fillsHeight), true, 'PDF reaches both screen edges at its original aspect ratio')
+    await key('=', 'Equal', 187)
+    await until(() => evaluate(`(() => {
+      const stage = document.querySelector('.reader .stage');
+      const page = stage.querySelector('.pdf-page').getBoundingClientRect();
+      return Math.abs(page.height - innerHeight * 1.1) < 1 && stage.scrollHeight > stage.clientHeight;
+    })()`), 'zoomed PDF and scrollable overflow')
+    await key('0', 'Digit0', 48)
+    await until(() => evaluate(fillsHeight), 'reset to full height')
     await evaluate(`(() => {
       document.querySelector('.reader [aria-label="设置"]').click();
       const theme = [...document.querySelectorAll('dialog select')].find(select => select.querySelector('[value="dark"]'));

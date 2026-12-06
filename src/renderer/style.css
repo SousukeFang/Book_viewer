@@ -168,7 +168,12 @@ svg { display: block; width: 20px; height: 20px; flex: none; stroke-width: 1.8; 
 .reader { position: fixed; inset: 0; width: 100vw; z-index: 2; background: var(--reader); overflow: hidden; cursor: none; }
 body:has(.reader) { overflow: hidden; }
 .reader[data-pointer="true"], .reader:has(:focus-visible) { cursor: default; }
-.reader .stage { position: absolute; inset: 0; display: grid; place-items: center; }
+.reader .stage {
+  position: absolute; inset: 0; display: flex; flex-direction: column; overflow: auto; scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.reader .stage > .spread { flex: none; width: max-content; margin: auto; }
+.reader[data-dragging="true"] .stage { cursor: grabbing; }
 .spread { display: flex; position: relative; perspective: 2000px; }
 .page-slot { display: grid; place-items: center; width: var(--page-width); height: var(--page-height); }
 .page-face { display: grid; place-items: center; }
@@ -191,7 +196,7 @@ body:has(.reader) { overflow: hidden; }
 .curl-canvas { position: absolute; }
 .curl-strip, .curl-shadow, .curl-light { position: absolute; inset: 0; }
 .curl-strip { transform-origin: 0 0; background: var(--paper); }
-.curl-strip > :first-child { width: 100% !important; height: 100% !important; box-shadow: none; }
+.curl-strip > :first-child { box-shadow: none; }
 .reverse-paper { transform: scaleX(-1); }
 .curl-light { background: #35445d; }
 .book-transition { position: fixed; inset: 0; z-index: 4; pointer-events: none; perspective: 1900px; }
@@ -216,6 +221,11 @@ body:has(.reader) { overflow: hidden; }
 .reader-title { gap: 8px; min-width: 0; }
 .reader-title strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .reader-actions { gap: 4px; }
+.reader-zoom { display: flex; align-items: center; padding-inline-end: 5px; border-inline-end: 1px solid var(--line); }
+.reader-zoom .icon-button { width: 34px; min-height: 34px; }
+.reader-zoom .icon-button svg { width: 16px; height: 16px; }
+.zoom-reset { min-width: 53px; min-height: 34px; padding: 0 5px; border: 0; background: transparent; font-size: 13px; font-variant-numeric: tabular-nums; }
+.zoom-reset:hover { background: var(--quiet); }
 .reader-actions .icon-button[aria-pressed="true"] svg { fill: var(--primary); color: var(--primary); }
 .hdr-status { font-size: 11px; color: var(--muted); padding-inline: 9px; border-inline-end: 1px solid var(--line); }
 .reader-bottom { display: grid; padding: 3px 10px 9px; justify-items: center; }

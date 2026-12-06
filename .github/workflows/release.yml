@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 应用版本，例如 0.2.1
+        description: 应用版本，例如 0.2.2
         required: true
         type: string
 
@@ -97,12 +97,12 @@ jobs:
             throw 'Installer checksum mismatch.'
           }
           $install = Join-Path $env:RUNNER_TEMP 'Jianye Smoke'
-          $upgrade = $env:RELEASE_VERSION -eq '0.2.1'
+          $upgrade = $env:RELEASE_VERSION -eq '0.2.2'
           $initialInstaller = $installer
           if ($upgrade) {
-            $initialInstaller = Join-Path $env:RUNNER_TEMP 'Jianye-v0.2.0-Setup.exe'
-            Invoke-WebRequest 'https://github.com/SousukeFang/Book_viewer/releases/download/v0.2.0/Jianye-Reader-0.2.0-win-x64-Setup.exe' -OutFile $initialInstaller
-            if ((Get-FileHash $initialInstaller -Algorithm SHA256).Hash -ne '4b60a7749a7687057ab4e90fc4ec4dbc7c59426d989246505f1424a405255b20') {
+            $initialInstaller = Join-Path $env:RUNNER_TEMP 'Jianye-v0.2.1-Setup.exe'
+            Invoke-WebRequest 'https://github.com/SousukeFang/Book_viewer/releases/download/v0.2.1/Jianye-Reader-0.2.1-win-x64-Setup.exe' -OutFile $initialInstaller
+            if ((Get-FileHash $initialInstaller -Algorithm SHA256).Hash -ne '98e2f851d0628118e6568c57afa03f6a6ac395595e4797cc72414bf1b5228c66') {
               throw 'Legacy installer checksum mismatch.'
             }
           }

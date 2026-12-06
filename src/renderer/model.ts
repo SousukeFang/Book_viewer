@@ -40,7 +40,7 @@ declare global {
   }
 }
 
-export type Geometry = { width: number; height: number; count: 1 | 2 }
+export type Geometry = { width: number; height: number; count: 1 | 2; heightScale?: number }
 export type Page = { label: string; canvas?: HTMLCanvasElement; content?: HTMLElement }
 export type Spread = {
   pages: Page[]
