@@ -52,7 +52,6 @@ function pageTexture(source: HTMLCanvasElement) {
   texture.width = Math.max(1, Math.round(source.width * density))
   texture.height = Math.max(1, Math.round(source.height * density))
   const context = texture.getContext('2d')!
-  if (document.documentElement.dataset.theme === 'dark') context.filter = 'invert(.88) hue-rotate(180deg)'
   context.drawImage(source, 0, 0, texture.width, texture.height)
   return texture
 }

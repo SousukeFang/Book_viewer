@@ -185,7 +185,7 @@ function renderLibrary() {
       card.title = book.title
       card.dataset.bookId = book.id
       card.setAttribute('aria-label', `阅读 ${book.title}`)
-      const visual = node('span', `book-visual visual-${book.format}`)
+      const visual = node('span', 'book-visual')
       const jacket = cover(book)
       observeCover(book, jacket)
       visual.append(jacket)
@@ -262,7 +262,7 @@ function showSettings() {
     row.append(copy, options)
     body.append(row)
   }
-  select('theme', '显示主题', '同时应用于书库和阅读页面。', [['system', '跟随系统'], ['light', '浅色'], ['dark', '夜间']])
+  select('theme', '显示主题', '夜间模式保留 PDF 书页原色。', [['system', '跟随系统'], ['light', '浅色'], ['dark', '夜间']])
   select('layout', '阅读布局', '自动布局会在较宽的屏幕上展示双页。', [['auto', '自动'], ['single', '单页'], ['spread', '双页']])
   select('turn', '翻页效果', '开启系统减少动画时会直接切换书页。', [
     ['curl', '书页卷起'], ['slide', '平滑滑动'], ['fade', '淡入淡出'], ['instant', '直接切换'],
@@ -617,7 +617,7 @@ class Reader {
       const layout = this.layout()
       const spread = await this.source.spread(position, layout)
       if (this.disposed) return
-      // Night mode uses SDR paper colors. A high-range display alone does not guarantee a usable GPU canvas.
+      // HDR enhancement is available in the light theme when the display and GPU support it.
       const useHdr = this.book.format === 'pdf' && snapshot.settings.hdr === 'auto' &&
         document.documentElement.dataset.theme === 'light' && hdrDisplay.matches
       const faces: HTMLElement[] = []

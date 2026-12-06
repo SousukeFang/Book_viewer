@@ -56,6 +56,17 @@ async function key(value, code, windowsVirtualKeyCode) {
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: value, code, windowsVirtualKeyCode })
 }
 
+const fillsCover = `(() => {
+  const image = document.querySelector('.book-card .cover-preview');
+  if (!image?.naturalWidth) return false;
+  const cover = image.closest('.book-visual').getBoundingClientRect();
+  const bounds = image.getBoundingClientRect();
+  return Math.abs(cover.width - bounds.width) < 1 &&
+    Math.abs(cover.height - bounds.height) < 1 &&
+    getComputedStyle(image).objectFit === 'cover' &&
+    getComputedStyle(image.parentElement).boxShadow === 'none';
+})()`
+
 try {
   const mode = process.argv[2]
   const legacy = mode === 'legacy'
@@ -69,7 +80,7 @@ try {
     return new TextDecoder().decode(data)
   })()`), '%PDF-')
   if (upgrade) {
-    await until(() => evaluate("!!document.querySelector('.book-card .cover-preview')"), 'PDF first-page cover')
+    await until(() => evaluate(fillsCover), 'PDF first page fills the cover view')
     await evaluate(`(() => {
       window.__motions = [];
       new MutationObserver(records => {
@@ -84,6 +95,7 @@ try {
     await until(() => evaluate("(async () => (await window.jianye.getLibrary()).settings.libraryView === 'list')()"),
       'persisted list setting')
     assert.equal(await evaluate("document.querySelector('.book-grid').dataset.view"), 'list')
+    await until(() => evaluate(fillsCover), 'PDF first page fills the list thumbnail')
   }
   await evaluate("document.querySelector('.hero-button').click()")
   const restart = mode === 'restart' || upgrade
@@ -106,11 +118,21 @@ try {
   if (legacy) {
     await until(() => evaluate("(async () => (await window.jianye.getLibrary()).reading.guide.locator.offset === 2)()"),
       'saved legacy position')
-    console.log('v0.1.0 is ready for an in-place upgrade while running.')
+    console.log('The previous version is ready for an in-place upgrade while running.')
   }
   if (upgrade) {
     await until(() => evaluate("window.__motions.includes('book-transition') && !document.querySelector('.book-transition')"),
       'finished book opening animation')
+    await evaluate(`(() => {
+      document.querySelector('.reader [aria-label="设置"]').click();
+      const theme = [...document.querySelectorAll('dialog select')].find(select => select.querySelector('[value="dark"]'));
+      theme.value = 'dark';
+      theme.dispatchEvent(new Event('change'));
+      document.querySelector('dialog').close();
+    })()`)
+    await until(() => evaluate("document.documentElement.dataset.theme === 'dark'"), 'dark theme')
+    assert.equal(await evaluate(`[...document.querySelectorAll('.pdf-page')].every(page =>
+      getComputedStyle(page).filter === 'none')`), true, 'PDF colors are preserved in the dark reader')
     for (const [effect, direction, target, animation] of [
       ['curl', 'Left', '1–2 / 6', 'page-curl'],
       ['slide', 'Right', '3–4 / 6', 'spread turn-layer'],
@@ -138,7 +160,7 @@ try {
     await until(() => evaluate("window.__motions.includes('book-transition') && !document.querySelector('.reader')"),
       'book closing animation')
     assert.equal(await evaluate("document.querySelector('.book-grid').dataset.view"), 'list')
-    console.log('The upgraded app retained the legacy bookmark and used the PDF cover, list view, and all four turn modes.')
+    console.log('The upgraded app retained the legacy bookmark and verified full-bleed PDF covers, dark mode original colors and all four turn modes.')
   }
   console.log(restart ? 'Native restart restored the saved spread and bookmark.' : 'Native WebView2 rendered, turned and bookmarked the PDF.')
   if (!legacy) await evaluate('void window.jianye.quit()').catch(() => {})

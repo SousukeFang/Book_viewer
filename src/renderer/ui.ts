@@ -43,9 +43,8 @@ export function button(label: string, glyph: IconName, action: () => void, class
 export function cover(book: Book, hero = false) {
   const result = node('div', `cover cover-${book.format}${hero ? ' cover-large' : ''}`)
   result.setAttribute('aria-hidden', 'true')
-  if (book.id === 'guide') result.classList.add('cover-guide')
   const imprint = node('span', 'imprint')
-  imprint.append(icon(book.id === 'guide' ? 'book' : 'file'))
+  imprint.append(icon('file'))
   result.append(imprint, node('span', 'cover-title', book.title), node('span', 'cover-format', book.format.toUpperCase()))
   return result
 }
