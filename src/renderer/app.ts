@@ -405,6 +405,7 @@ class Reader {
   private readonly mark = button('添加书签', 'bookmark', () => void this.toggleBookmark())
   private readonly observer = new ResizeObserver(() => this.refresh())
   private readonly motion = new AbortController()
+  private openedFromHero = false
   private current?: Spread
   private displayed: HTMLElement[] = []
   private anchor: Locator
@@ -452,6 +453,7 @@ class Reader {
   }
 
   async start(jacket: HTMLElement) {
+    this.openedFromHero = jacket.closest('.resume-art') !== null
     const library = root.querySelector<HTMLElement>('.library')
     if (library) library.inert = true
     this.view.style.opacity = '0'
@@ -476,14 +478,13 @@ class Reader {
     this.view.inert = true
     const card = Array.from(library.querySelectorAll<HTMLElement>('[data-book-id]'))
       .find(element => element.dataset.bookId === this.book.id)
-    const jacket = card?.querySelector<HTMLElement>('.cover') ??
-      library.querySelector<HTMLElement>('.resume-art .cover')
+    const featured = library.querySelector<HTMLElement>('.resume-art .cover')
+    const jacket = (this.openedFromHero ? featured : card?.querySelector<HTMLElement>('.cover')) ?? featured
     const page = this.numberedPage()
     if (page && jacket) {
       const rect = jacket.getBoundingClientRect()
       if (rect.bottom < 0 || rect.top > innerHeight || !rect.width) {
-        const feature = library.querySelector<HTMLElement>('.resume-art .cover')
-        if (feature) await animateBook(feature, page.getBoundingClientRect(), this.view, true)
+        if (featured) await animateBook(featured, page.getBoundingClientRect(), this.view, true)
       } else {
         await animateBook(jacket, page.getBoundingClientRect(), this.view, true)
       }
@@ -565,7 +566,7 @@ class Reader {
     try {
       if (animate && mode === 'curl' && rect?.width) {
         const backIndex = direction === -1 && spread.pages.length === 2 ? 1 : 0
-        artwork = await prepareCurl(old.pages[frontIndex], spread.pages[backIndex]).catch(() => undefined)
+        try { artwork = prepareCurl(old.pages[frontIndex], spread.pages[backIndex]) } catch { /* Use a short fade when the texture is unavailable. */ }
       }
       if (this.disposed || signal.aborted) {
         this.clearPrevious(faces)
@@ -602,8 +603,7 @@ class Reader {
       }
     } finally {
       layer.remove()
-      artwork?.face.release()
-      artwork?.back.release()
+      artwork?.release()
       this.clearPrevious(oldFaces)
     }
   }

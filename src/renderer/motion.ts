@@ -39,46 +39,47 @@ function intersect(
   return clipped
 }
 
-async function sheetArt(page: Page) {
-  if (page.content) {
-    return { make: () => page.content!.cloneNode(true) as HTMLElement, release: () => {} }
-  }
-  if (!page.canvas) return { make: () => node('div', 'paper-fill'), release: () => {} }
+type Artwork = {
+  face?: HTMLElement
+  back?: HTMLElement
+  rasters?: [HTMLCanvasElement, HTMLCanvasElement]
+  release(): void
+}
 
-  // Decode one bounded texture per side, shared by the projected strips.
-  const source = page.canvas
+function pageTexture(source: HTMLCanvasElement) {
   const texture = document.createElement('canvas')
   const density = Math.min(1, 1600 / Math.max(source.width, source.height))
   texture.width = Math.max(1, Math.round(source.width * density))
   texture.height = Math.max(1, Math.round(source.height * density))
-  texture.getContext('2d')!.drawImage(source, 0, 0, texture.width, texture.height)
-  const blob = await new Promise<Blob | null>(resolve => texture.toBlob(resolve, 'image/webp', .92))
-  texture.width = 0
-  if (!blob) throw new Error('Page texture unavailable')
-  const url = URL.createObjectURL(blob)
-  const image = node('img', 'pdf-page')
-  image.alt = ''
-  image.src = url
-  try {
-    await image.decode()
-  } catch (error) {
-    URL.revokeObjectURL(url)
-    throw error
-  }
-  return { make: () => image.cloneNode() as HTMLImageElement, release: () => URL.revokeObjectURL(url) }
+  const context = texture.getContext('2d')!
+  if (document.documentElement.dataset.theme === 'dark') context.filter = 'invert(.88) hue-rotate(180deg)'
+  context.drawImage(source, 0, 0, texture.width, texture.height)
+  return texture
 }
 
-type TurnArtwork = Awaited<ReturnType<typeof sheetArt>>
-
-export async function prepareCurl(front: Page, rear: Page) {
-  const face = await sheetArt(front)
-  try {
-    const back = await sheetArt(rear)
-    return { face, back }
-  } catch (error) {
-    face.release()
-    throw error
+export function prepareCurl(front: Page, rear: Page): Artwork {
+  if (front.canvas && rear.canvas) {
+    const rasters: [HTMLCanvasElement, HTMLCanvasElement] = [pageTexture(front.canvas), pageTexture(rear.canvas)]
+    return { rasters, release: () => rasters.forEach(raster => { raster.width = 0 }) }
   }
+  return { face: front.content, back: rear.content, release: () => {} }
+}
+
+function curlCanvas(wrap: HTMLElement, host: DOMRect, page: DOMRect) {
+  const canvas = node('canvas', 'curl-canvas')
+  const margin = 36
+  const x = page.left - host.left + margin
+  const y = page.top - host.top + margin
+  const width = host.width + margin * 2
+  const height = host.height + margin * 2
+  const density = Math.min(devicePixelRatio, 1.4, Math.sqrt(2_750_000 / (width * height)))
+  canvas.width = Math.ceil(width * density)
+  canvas.height = Math.ceil(height * density)
+  Object.assign(canvas.style, { left: `-${x}px`, top: `-${y}px`, width: `${width}px`, height: `${height}px` })
+  const context = canvas.getContext('2d')
+  if (!context) return undefined
+  wrap.append(canvas)
+  return { canvas, x, y, density, context }
 }
 
 type CurlParameters = {
@@ -86,7 +87,7 @@ type CurlParameters = {
   hostRect: DOMRect
   direction: -1 | 1
   single: boolean
-  artwork: { face: TurnArtwork; back: TurnArtwork }
+  artwork: Artwork
   signal: AbortSignal
 }
 
@@ -104,10 +105,13 @@ export async function curlPage(host: HTMLElement, parameters: CurlParameters) {
   })
   const shadow = node('div', 'curl-shadow')
   wrap.append(shadow)
+  const bitmap = artwork.rasters && curlCanvas(wrap, hostRect, rect)
   const bands = Array.from({ length: layers + 2 }, (_, index) => {
+    if (bitmap) return undefined
     const strip = node('div', 'curl-strip')
     const backside = index > layers / 2
-    const content = (backside ? artwork.back : artwork.face).make()
+    const art = backside ? artwork.back : artwork.face
+    const content = art ? art.cloneNode(true) as HTMLElement : node('div', 'paper-fill')
     if (backside) content.classList.add('reverse-paper')
     const light = node('div', 'curl-light')
     strip.append(content, light)
@@ -131,8 +135,12 @@ export async function curlPage(host: HTMLElement, parameters: CurlParameters) {
     shadow.style.backgroundImage = `linear-gradient(${cssAngle}deg, transparent calc(${fold}px - 10px), var(--fold-shadow) calc(${fold}px + 4px), transparent ${fold + radius * 2.35 + 8}px)`
     if (single) wrap.style.opacity = String(1 - Math.max(0, (time - .88) / .12))
 
+    if (bitmap) {
+      bitmap.context.resetTransform()
+      bitmap.context.clearRect(0, 0, bitmap.canvas.width, bitmap.canvas.height)
+    }
     for (let index = 0; index < bands.length; index++) {
-      const { strip, light } = bands[index]
+      const band = bands[index]
       const first = index === 0
       const last = index === layers + 1
       const low = fold + (index - 1) * circumference / layers
@@ -140,11 +148,9 @@ export async function curlPage(host: HTMLElement, parameters: CurlParameters) {
       let shape = first ? corners : intersect(corners, projection, low - .2, true)
       if (!last) shape = intersect(shape, projection, high + .2, false)
       if (shape.length < 3) {
-        strip.hidden = true
+        if (band) band.strip.hidden = true
         continue
       }
-      strip.hidden = false
-      strip.style.clipPath = `polygon(${shape.map(point => `${point.x.toFixed(2)}px ${point.y.toFixed(2)}px`).join(',')})`
       const theta = (index - .5) * Math.PI / layers
       const at = fold + radius * theta
       const slope = first ? 1 : last ? -1 : Math.cos(theta)
@@ -155,12 +161,42 @@ export async function curlPage(host: HTMLElement, parameters: CurlParameters) {
       const xx = 1 + stretch * nx * nx
       const xy = stretch * nx * ny
       const yy = 1 + stretch * ny * ny
-      const matrix = [
-        xx, xy, rise * nx, 0, xy, yy, rise * ny, 0, 0, 0, 1, 0,
-        nx * offset + spine * (1 - xx), ny * offset - spine * xy, elevation - spine * rise * nx, 1,
-      ]
-      strip.style.transform = `matrix3d(${matrix.map(value => value.toFixed(5)).join(',')})`
-      light.style.opacity = String(first ? 0 : last ? .055 * Math.sin(Math.PI * progress) : .23 * Math.sin(theta) ** 1.2)
+      const zx = rise * nx
+      const zy = rise * ny
+      const dx = nx * offset + spine * (1 - xx)
+      const dy = ny * offset - spine * xy
+      const dz = elevation - spine * zx
+      const shade = first ? 0 : last ? .055 * Math.sin(Math.PI * progress) : .23 * Math.sin(theta) ** 1.2
+      if (bitmap && artwork.rasters) {
+        const { context, density, x, y } = bitmap
+        // Project the lifted sheet slightly upwards. Only the paper strips are painted.
+        context.setTransform(
+          (xx + .035 * direction * zx) * density, (xy - .24 * zx) * density,
+          (xy + .035 * direction * zy) * density, (yy - .24 * zy) * density,
+          (x + dx + .035 * direction * dz) * density, (y + dy - .24 * dz) * density,
+        )
+        context.save()
+        context.beginPath()
+        context.moveTo(shape[0].x, shape[0].y)
+        for (const point of shape.slice(1)) context.lineTo(point.x, point.y)
+        context.closePath()
+        context.clip()
+        const backside = index > layers / 2
+        if (backside) context.transform(-1, 0, 0, 1, width, 0)
+        context.drawImage(artwork.rasters[backside ? 1 : 0], 0, 0, width, height)
+        if (shade > 0) {
+          context.fillStyle = `rgba(40,51,72,${shade})`
+          context.fillRect(0, 0, width, height)
+        }
+        context.restore()
+      } else if (band) {
+        const { strip, light } = band
+        strip.hidden = false
+        strip.style.clipPath = `polygon(${shape.map(point => `${point.x.toFixed(2)}px ${point.y.toFixed(2)}px`).join(',')})`
+        const matrix = [xx, xy, zx, 0, xy, yy, zy, 0, 0, 0, 1, 0, dx, dy, dz, 1]
+        strip.style.transform = `matrix3d(${matrix.map(value => value.toFixed(5)).join(',')})`
+        light.style.opacity = String(shade)
+      }
     }
   }
   draw(0)

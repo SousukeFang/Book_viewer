@@ -172,7 +172,7 @@ svg { display: block; width: 20px; height: 20px; flex: none; stroke-width: 1.8; 
 .empty { grid-column: 1 / -1; display: grid; place-items: center; padding: 32px; gap: 12px; color: var(--muted); }
 .empty > svg { width: 25px; height: 25px; }
 
-.reader { position: fixed; inset: 0; z-index: 2; background: var(--reader); overflow: hidden; cursor: none; }
+.reader { position: fixed; inset: 0; width: 100vw; z-index: 2; background: var(--reader); overflow: hidden; cursor: none; }
 body:has(.reader) { overflow: hidden; }
 .reader[data-pointer="true"], .reader:has(:focus-visible) { cursor: default; }
 .reader .stage { position: absolute; inset: 0; display: grid; place-items: center; }
@@ -196,6 +196,7 @@ body:has(.reader) { overflow: hidden; }
 .spread[data-count="2"] .page-slot:nth-child(2) { justify-items: start; }
 .turn-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .page-curl { position: absolute; z-index: 2; transform-style: preserve-3d; pointer-events: none; --fold-shadow: #1a243a; }
+.curl-canvas { position: absolute; }
 .curl-strip, .curl-shadow, .curl-light { position: absolute; inset: 0; }
 .curl-strip { transform-origin: 0 0; background: var(--paper); }
 .curl-strip > :first-child { width: 100% !important; height: 100% !important; box-shadow: none; }

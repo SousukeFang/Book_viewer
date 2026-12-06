@@ -62,6 +62,7 @@ try {
   const upgrade = mode === 'upgrade'
   await until(() => evaluate("!!document.querySelector('.hero-button')"), 'library bridge')
   await send('Emulation.setDeviceMetricsOverride', { width: 2560, height: 1440, deviceScaleFactor: 1, mobile: false })
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
   assert.equal(await evaluate('window.isSecureContext'), true)
   assert.equal(await evaluate(`(async () => {
     const data = await window.jianye.read('guide', 0, 5)
