@@ -72,10 +72,17 @@ namespace Jianye
             if (Environment.GetEnvironmentVariable("JIANYE_WINDOWED") != "1") ToggleFullscreen();
             try
             {
+                var loader = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "runtimes", "win-x64", "native");
+                CoreWebView2Environment.SetLoaderDllFolderPath(loader);
+                Program.Report("Available WebView2 runtime " + CoreWebView2Environment.GetAvailableBrowserVersionString());
                 var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "JianyeReader", "WebView2");
-                var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+                var browserArguments = Environment.GetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+                var options = string.IsNullOrWhiteSpace(browserArguments) ? null : new CoreWebView2EnvironmentOptions(browserArguments);
+                var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile, options: options);
+                Program.Report("WebView2 environment created");
                 await web.EnsureCoreWebView2Async(environment);
+                Program.Report("WebView2 window initialized");
                 var core = web.CoreWebView2;
                 core.Settings.AreBrowserAcceleratorKeysEnabled = false;
                 core.Settings.AreDefaultContextMenusEnabled = false;
@@ -96,17 +103,21 @@ namespace Jianye
                     CoreWebView2WebResourceRequestSourceKinds.All);
                 core.WebResourceRequested += ReadBook;
                 core.WebMessageReceived += Receive;
+                core.NavigationCompleted += (_, args) => Program.Report(args.IsSuccess ? "Reader interface loaded" :
+                    "Reader interface failed to load (" + args.WebErrorStatus + ")");
                 core.Navigate(Origin + "/index.html");
                 timer.Start();
             }
-            catch (WebView2RuntimeNotFoundException)
+            catch (WebView2RuntimeNotFoundException error)
             {
+                Program.Report(error.ToString());
                 MessageBox.Show(this, "此 Windows 缺少系统 WebView2 组件。请通过 Windows 更新恢复组件后再打开简页。",
                     "无法打开简页", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Close();
             }
             catch (Exception error)
             {
+                Program.Report(error.ToString());
                 MessageBox.Show(this, error.Message, "无法打开简页", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Close();
             }

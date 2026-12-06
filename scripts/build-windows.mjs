@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { cp, mkdir, rm } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 
 const build = resolve('release/host-build')
 const stage = resolve('release/windows')
@@ -20,5 +20,9 @@ const files = [
   'WebView2-LICENSE.txt',
   'WebView2-NOTICE.txt',
 ]
-for (const file of files) await cp(resolve(build, file), resolve(stage, file.split('/').at(-1)))
+for (const file of files) {
+  const destination = resolve(stage, file)
+  await mkdir(dirname(destination), { recursive: true })
+  await cp(resolve(build, file), destination)
+}
 await cp('dist/renderer', resolve(stage, 'renderer'), { recursive: true })

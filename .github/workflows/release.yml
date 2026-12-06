@@ -113,13 +113,15 @@ jobs:
             if ($result.ExitCode -ne 0) { throw 'Could not prepare WebView2 on the Windows test runner.' }
           }
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9345 --remote-debugging-address=127.0.0.1'
+          $env:JIANYE_STARTUP_REPORT = Join-Path $env:RUNNER_TEMP 'jianye-startup.txt'
           foreach ($mode in @('first', 'restart')) {
             $reader = Start-Process "$install\Jianye Reader.exe" -PassThru
             try {
               $result = node test/desktop-smoke.mjs $mode 2>&1
               $result | Write-Host
               if ($LASTEXITCODE -ne 0) {
-                Write-Host "::error title=Native smoke test failed::$($result -join ' ')"
+                $startup = (Get-Content $env:JIANYE_STARTUP_REPORT -ErrorAction SilentlyContinue) -join ' '
+                Write-Host "::error title=Native smoke test failed::$mode ($($reader.HasExited)) $startup $($result -join ' ')"
                 throw "Native desktop smoke test failed ($mode)."
               }
               if (!$reader.WaitForExit(12000)) { throw 'The app did not exit.' }
