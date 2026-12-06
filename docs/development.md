@@ -42,3 +42,5 @@ npm run dist:win
 在 `main` 更新 `package.json`、锁文件、README 下载链接和发布说明。提交前核对安装包版本和 SHA-256，确认书库、PDF 与 EPUB 能打开、双页可翻动、书签在重启后保留。可用的 Windows 测试机上再检查自定义目录、升级和卸载保留书库、系统主题、通知及 HDR。
 
 直接 push `main`，从已推送的提交创建 `v<版本>` Release，并上传安装包和校验文件。发布后访问下载地址复核文件大小与校验值。
+
+也可以调用仓库的 `Windows Release` 工作流，从 `main` 构建指定版本。在 `docs/releases/v<版本>.md` 准备发布说明。工作流在 GitHub 的 Windows runner 上检查自定义安装路径和卸载后的书库保留情况，随后创建 Release。
