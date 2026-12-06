@@ -30,6 +30,9 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
       - name: Check version and install dependencies
         shell: pwsh
         run: |
@@ -61,7 +64,7 @@ jobs:
           "JIANYE_NSIS_PLUGINS=$resources\plugins\x86-unicode" >> $env:GITHUB_ENV
       - name: Package Windows x64 installer
         run: npm run dist:win
-      - name: Check custom install and library retention
+      - name: Check custom install, native WebView2 reading and library retention
         shell: pwsh
         run: |
           $installer = "release/Jianye-Reader-$env:RELEASE_VERSION-win-x64-Setup.exe"
@@ -74,12 +77,35 @@ jobs:
           if ($result.ExitCode -ne 0 -or !(Test-Path "$install\Jianye Reader.exe") -or !(Test-Path "$install\Library")) {
             throw 'Custom directory installation failed.'
           }
+          $runtimePaths = @(
+            "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe",
+            "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe"
+          )
+          if (!(Get-ChildItem -Path $runtimePaths -ErrorAction SilentlyContinue)) {
+            # Windows Server runners may lack the runtime included with Windows 11.
+            $bootstrap = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrap
+            $result = Start-Process $bootstrap -ArgumentList '/silent /install' -Wait -PassThru
+            if ($result.ExitCode -ne 0) { throw 'Could not prepare WebView2 on the Windows test runner.' }
+          }
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9345 --remote-debugging-address=127.0.0.1'
+          foreach ($mode in @('first', 'restart')) {
+            $reader = Start-Process "$install\Jianye Reader.exe" -PassThru
+            try {
+              node test/desktop-smoke.mjs $mode
+              if ($LASTEXITCODE -ne 0) { throw "Native desktop smoke test failed ($mode)." }
+              if (!$reader.WaitForExit(12000)) { throw 'The app did not exit.' }
+            } finally {
+              if (!$reader.HasExited) { $reader.Kill() }
+            }
+          }
           $sentinel = "$install\Library\retention-test.txt"
           Set-Content $sentinel 'retain this file'
           $result = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($result.ExitCode -ne 0 -or (Test-Path "$install\Jianye Reader.exe") -or !(Test-Path $sentinel)) {
             throw 'Application removal or retention of Library failed.'
           }
+          if (!(Test-Path "$install\Library\library.json")) { throw 'Reading state was removed by the uninstaller.' }
       - name: Publish GitHub Release
         shell: pwsh
         env:

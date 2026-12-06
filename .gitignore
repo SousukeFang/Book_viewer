@@ -3,3 +3,5 @@ dist/
 release/
 .local-library/
 .DS_Store
+**/bin/
+**/obj/

@@ -5,7 +5,7 @@ import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { posix, resolve } from 'node:path'
 
 const { version } = JSON.parse(await readFile('package.json', 'utf8'))
-const unpacked = resolve('release/win-unpacked')
+const unpacked = resolve('release/windows')
 const working = resolve('release/nsis-input')
 const installer = resolve(`release/Jianye-Reader-${version}-win-x64-Setup.exe`)
 const plugins = process.env.JIANYE_NSIS_PLUGINS

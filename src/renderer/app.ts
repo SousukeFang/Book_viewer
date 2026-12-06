@@ -1,3 +1,4 @@
+import './bridge'
 import './style.css'
 import { hdrCanvas, hdrDisplay } from './hdr'
 import { button, cover, icon, node } from './ui'
@@ -424,7 +425,7 @@ class Reader {
     }
   }
 
-  private async pageView(page: Page, hdr: boolean) {
+  private async pageView(page: Page, hdr: boolean, copy = false) {
     const face = node('div', 'page-face')
     face.setAttribute('aria-label', page.label)
     if (page.canvas) {
@@ -433,11 +434,9 @@ class Reader {
         wide.className = 'pdf-page hdr-page'
         face.append(wide)
       } else {
-        const canvas = node('canvas', 'pdf-page')
-        canvas.width = page.canvas.width
-        canvas.height = page.canvas.height
-        canvas.style.cssText = page.canvas.style.cssText
-        canvas.getContext('2d')!.drawImage(page.canvas, 0, 0)
+        const canvas = copy ? page.canvas.cloneNode(false) as HTMLCanvasElement : page.canvas
+        if (copy) canvas.getContext('2d')!.drawImage(page.canvas, 0, 0)
+        canvas.className = 'pdf-page'
         face.append(canvas)
       }
     }
@@ -462,13 +461,13 @@ class Reader {
     turned.setAttribute('aria-hidden', 'true')
     turned.style.width = `${layout.width}px`
     turned.style.height = `${layout.height}px`
-    const front = await this.pageView(old, false)
-    const rear = await this.pageView(reverse, false)
+    const front = await this.pageView(old, false, true)
+    const rear = await this.pageView(reverse, false, true)
     front.classList.add('turn-front')
     rear.classList.add('turn-back')
     turned.append(front, rear)
     const heldPage = double ? oldPages[next ? 0 : 1] : undefined
-    const held = heldPage && heldPage !== old ? await this.pageView(heldPage, false) : undefined
+    const held = heldPage && heldPage !== old ? await this.pageView(heldPage, false, true) : undefined
     if (this.disposed) return
     if (held) {
       held.classList.add('held-sheet', next ? 'held-left' : 'held-right')

@@ -4,40 +4,20 @@
   "private": true,
   "description": "简页 Windows 本地电子书阅读器",
   "author": "SousukeFang",
-  "main": "src/main/index.cjs",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build && node scripts/copy-pdf-assets.mjs",
-    "start": "npm run build && electron .",
-    "test": "node --test",
-    "dist:win": "npm run build && electron-builder --win --x64 --dir --publish never && node scripts/build-installer.mjs"
+    "start": "npm run build && node scripts/build-windows.mjs && node scripts/start-windows.mjs",
+    "test": "node scripts/test-library.mjs",
+    "dist:win": "npm run build && node scripts/build-windows.mjs && node scripts/build-installer.mjs"
   },
   "devDependencies": {
     "@webgpu/types": "0.1.71",
-    "electron": "45.6.1",
-    "electron-builder": "26.18.0",
     "fflate": "0.8.2",
     "lucide": "0.563.0",
     "pdfjs-dist": "6.5.438",
     "typescript": "5.9.3",
     "vite": "8.4.1"
-  },
-  "build": {
-    "appId": "com.sousukefang.jianye",
-    "productName": "Jianye Reader",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "src/main/**",
-      "dist/renderer/**",
-      "package.json"
-    ],
-    "asar": true,
-    "win": {
-      "icon": "packaging/jianye.ico",
-      "signAndEditExecutable": false
-    }
   }
 }

@@ -1,6 +1,6 @@
 # 简页
 
-简页是 Windows 11 上的本地电子书阅读器。双击即进入全屏书库，适合在 27 寸 2K 显示器上双页阅读。书籍、书签和阅读进度都保存在所选安装目录内。
+简页是 Windows 11 上的本地电子书阅读器。双击即进入全屏书库，适合在 27 寸 2K 显示器上双页阅读。书籍、书签和阅读进度都保存在所选安装目录内。简页使用 Windows 11 自带的 .NET Framework 和共享 WebView2，安装包不内置或下载浏览器。
 
 [下载简页 v0.1.0 · Windows 11 x64 安装包](https://github.com/SousukeFang/Book_viewer/releases/download/v0.1.0/Jianye-Reader-0.1.0-win-x64-Setup.exe) · [发布说明及 SHA-256 校验文件](https://github.com/SousukeFang/Book_viewer/releases/tag/v0.1.0)
 
@@ -32,7 +32,7 @@ HDR 模式将 PDF 的 SDR 栅格高光映射到支持 HDR 的显示器。实际�
 - [开发约定与打包发布](docs/development.md)
 - [AGENTS.md](AGENTS.md)
 
-用 Node.js 24 和 npm 安装依赖。运行 `npm ci`，再运行 `npm start` 启动开发版。运行 `npm test` 测试书库持久化，运行 `npm run build` 校验类型并构建前端。
+开发需要 Windows 11、.NET SDK 8、Node.js 24 和 npm。运行 `npm ci`，再运行 `npm start` 启动开发版。运行 `npm test` 测试书库持久化，运行 `npm run build` 校验类型并构建前端。
 
 <details>
 <summary>界面预览</summary>

@@ -2,7 +2,7 @@
 
 ## 安装与导入
 
-从 [GitHub Releases](https://github.com/SousukeFang/Book_viewer/releases) 下载 Windows x64 安装包。双击安装包并选择一个当前账户可写的文件夹。默认位置是 `%LOCALAPPDATA%\Programs\Jianye Reader`。安装后可用桌面或开始菜单的「简页」快捷方式启动。
+从 [GitHub Releases](https://github.com/SousukeFang/Book_viewer/releases) 下载 Windows x64 安装包。双击安装包并选择一个当前账户可写的文件夹。默认位置是 `%LOCALAPPDATA%\Programs\Jianye Reader`。安装后可用桌面或开始菜单的「简页」快捷方式启动。简页使用 Windows 11 随附的 WebView2 与 .NET Framework。若系统曾移除 WebView2，可通过 Windows 更新恢复。
 
 在书库点击「导入书籍」。可多选 PDF、EPUB 和 TXT。简页复制原文件并按文件内容去重。PDF 支持最多 2 GiB，EPUB 支持最多 96 MiB，TXT 支持最多 12 MiB。TXT 可用 UTF-8、带 BOM 的 UTF-16、GB18030。商业 DRM 加密文件和固定版式 EPUB 暂无支持。EPUB 使用简页的字号和分页，支持标题、正文、引用和常见位图。
 

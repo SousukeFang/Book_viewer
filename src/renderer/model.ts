@@ -59,6 +59,11 @@ export const sameLocation = (a: Locator, b: Locator) => a.chapter === b.chapter 
 const readChunk = 2 * 1024 ** 2
 
 export async function readBytes(id: string, start: number, end: number) {
+  if (end - start <= readChunk) {
+    const bytes = await window.jianye.read(id, start, end)
+    if (bytes.byteLength !== end - start) throw new Error('读取时书籍文件已发生变化。')
+    return bytes
+  }
   const bytes = new Uint8Array(end - start)
   for (let cursor = start; cursor < end; cursor += readChunk) {
     const tail = Math.min(cursor + readChunk, end)

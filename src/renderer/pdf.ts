@@ -54,7 +54,8 @@ export async function openPdf(id: string, password?: string): Promise<DocumentRe
 }
 
 class PdfReader implements DocumentReader {
-  private readonly cache = new Map<string, Promise<Page>>()
+  private readonly cache = new Map<string, { loading: Promise<Page>; pixels: number }>()
+  private cachedPixels = 0
   private disposed = false
 
   constructor(private readonly pdf: PDFDocumentProxy, private readonly task: PDFDocumentLoadingTask) {}
@@ -68,7 +69,7 @@ class PdfReader implements DocumentReader {
     if (existing) {
       this.cache.delete(key)
       this.cache.set(key, existing)
-      return existing
+      return existing.loading
     }
 
     const loading = this.pdf.getPage(index + 1).then(async page => {
@@ -84,12 +85,22 @@ class PdfReader implements DocumentReader {
       await page.render({ canvas, viewport, background: '#ffffff' }).promise
       return { canvas, label: `第 ${index + 1} 页` }
     }).catch(error => {
-      this.cache.delete(key)
+      if (this.cache.get(key)?.loading === loading) this.drop(key)
       throw error
     })
-    this.cache.set(key, loading)
-    if (this.cache.size > 8) this.cache.delete(this.cache.keys().next().value!)
+    const pixels = Math.min(4096, Math.ceil(layout.width * density)) * Math.min(4096, Math.ceil(layout.height * density))
+    this.cache.set(key, { loading, pixels })
+    this.cachedPixels += pixels
+    while (this.cache.size > 8 || (this.cache.size > 2 && this.cachedPixels > 18 * 1024 ** 2)) {
+      this.drop(this.cache.keys().next().value!)
+    }
     return loading
+  }
+
+  private drop(key: string) {
+    const entry = this.cache.get(key)
+    if (entry) this.cachedPixels -= entry.pixels
+    this.cache.delete(key)
   }
 
   async spread(locator: Locator, layout: Geometry) {
@@ -114,6 +125,7 @@ class PdfReader implements DocumentReader {
   dispose() {
     this.disposed = true
     this.cache.clear()
+    this.cachedPixels = 0
     void this.task.destroy().catch(() => {})
   }
 }
