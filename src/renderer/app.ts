@@ -1,0 +1,685 @@
+import './style.css'
+import { hdrCanvas, hdrDisplay } from './hdr'
+import { button, cover, icon, node } from './ui'
+import { firstPage, sameLocation } from './model'
+import type { Book, DocumentReader, Format, Geometry, Locator, Page, Settings, Snapshot, Spread } from './model'
+
+const root = document.querySelector<HTMLDivElement>('#app')!
+const toast = document.querySelector<HTMLDivElement>('#toast')!
+const api = window.jianye
+const systemDark = matchMedia('(prefers-color-scheme: dark)')
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+let snapshot: Snapshot
+let reader: Reader | undefined
+let dialog: HTMLDialogElement | undefined
+let opening = false
+let importing = false
+let filter: Format | 'all' = 'all'
+let query = ''
+let toastTimer = 0
+let settingsQueue = Promise.resolve()
+
+function announce(message: string, duration = 3000) {
+  clearTimeout(toastTimer)
+  toast.textContent = message
+  toast.classList.add('visible')
+  toastTimer = window.setTimeout(() => toast.classList.remove('visible'), duration)
+}
+
+function message(error: unknown) {
+  return error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : String(error)
+}
+
+function syncTheme() {
+  const theme = snapshot.settings.theme
+  document.documentElement.dataset.theme = theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : theme
+}
+
+function progress(book: Book) {
+  return Math.round(snapshot.reading[book.id]?.progress ?? 0)
+}
+
+function progressBar(value: number) {
+  const bar = node('progress', 'progress')
+  bar.max = 100
+  bar.value = value
+  bar.setAttribute('aria-label', '阅读进度')
+  return bar
+}
+
+async function importBooks() {
+  if (importing) return
+  importing = true
+  document.querySelectorAll<HTMLButtonElement>('.import-book').forEach(element => { element.disabled = true })
+  try {
+    const result = await api.importBooks()
+    snapshot = result.snapshot
+    if (result.imported.length || result.errors.length) {
+      filter = 'all'
+      query = ''
+      renderLibrary()
+    }
+    const added = result.imported.filter(entry => !entry.duplicate).length
+    const duplicates = result.imported.length - added
+    if (result.errors.length) {
+      const errorDialog = makeDialog('导入结果')
+      if (added) errorDialog.append(node('p', 'help', `已导入 ${added} 本书。`))
+      const failures = node('ul', 'import-errors')
+      for (const error of result.errors) failures.append(node('li', '', `${error.name}：${error.message}`))
+      errorDialog.append(failures)
+      errorDialog.showModal()
+    } else if (added) announce(`已导入 ${added} 本书`)
+    else if (duplicates) announce('所选书籍已在书库中')
+  } catch (error) {
+    announce(`导入失败：${message(error)}`, 5500)
+  } finally {
+    importing = false
+    document.querySelectorAll<HTMLButtonElement>('.import-book').forEach(element => { element.disabled = false })
+  }
+}
+
+function renderLibrary() {
+  const library = node('div', 'library')
+  const top = node('header', 'library-header')
+  const header = node('div', 'header-content')
+  const brand = node('div', 'brand')
+  const mark = node('span', 'brand-mark')
+  mark.append(icon('book'))
+  brand.append(mark, node('span', '', '简页'))
+  const actions = node('div', 'library-actions')
+  actions.append(
+    button('导入书籍', 'plus', () => void importBooks(), 'button primary import-book', true),
+    button('设置', 'settings', showSettings),
+    button('退出简页', 'close', () => void api.quit()),
+  )
+  header.append(brand, actions)
+  top.append(header)
+
+  const main = node('main', 'library-main')
+  const recent = snapshot.books.filter(book => snapshot.reading[book.id]?.openedAt)
+    .sort((a, b) => snapshot.reading[b.id].openedAt - snapshot.reading[a.id].openedAt)[0]
+  const featured = recent ?? snapshot.books.find(book => book.id === 'guide') ?? snapshot.books[0]
+  if (featured) {
+    const hero = node('section', 'resume')
+    const copy = node('div', 'resume-copy')
+    const kicker = node('p', 'resume-kicker')
+    kicker.append(icon(recent ? 'marked' : 'book'), recent ? '继续阅读' : '使用指南')
+    copy.append(kicker, node('h1', '', featured.title))
+    if (recent) {
+      const percent = progress(featured)
+      const detail = node('div', 'resume-progress')
+      detail.append(progressBar(percent), node('span', '', `已读 ${percent}%`))
+      copy.append(detail)
+    } else {
+      copy.append(node('p', 'resume-description', '用一本小册子熟悉双页阅读、翻页快捷键和书签。'))
+    }
+    copy.append(button(recent ? '继续阅读' : '打开指南', 'right', () => void openBook(featured), 'button hero-button', true))
+    const art = node('div', 'resume-art')
+    art.append(cover(featured, true))
+    hero.append(copy, art)
+    main.append(hero)
+  }
+
+  const section = node('section', 'shelf')
+  const shelfHead = node('div', 'shelf-head')
+  const shelfTitle = node('div', 'shelf-title')
+  shelfTitle.append(node('h2', '', '我的书库'), node('span', 'shelf-count', `${snapshot.books.length} 本`))
+  const search = node('label', 'search-box')
+  const input = node('input')
+  input.type = 'search'
+  input.placeholder = '搜索书名'
+  input.setAttribute('aria-label', '搜索书名')
+  input.value = query
+  search.append(icon('search'), input)
+  shelfHead.append(shelfTitle, search)
+  const categories = node('div', 'categories')
+  categories.setAttribute('aria-label', '按格式筛选')
+  for (const [type, title] of [['all', '全部'], ['pdf', 'PDF'], ['epub', 'EPUB'], ['txt', 'TXT']] as const) {
+    const chip = node('button', 'chip', title)
+    chip.type = 'button'
+    chip.dataset.format = type
+    chip.addEventListener('click', () => { filter = type; updateShelf() })
+    categories.append(chip)
+  }
+  const grid = node('div', 'book-grid')
+  function updateShelf() {
+    for (const chip of categories.querySelectorAll('button')) chip.setAttribute('aria-pressed', String(chip.dataset.format === filter))
+    grid.replaceChildren()
+    const books = snapshot.books.filter(book => (filter === 'all' || filter === book.format) &&
+      book.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+    if (!books.length) {
+      const empty = node('div', 'empty')
+      empty.append(icon('shelf'), node('p', '', query ? '没有符合搜索条件的书籍' : '这个格式还没有导入书籍'))
+      if (!query) empty.append(button('导入书籍', 'plus', () => void importBooks(), 'button secondary import-book', true))
+      grid.append(empty)
+    }
+    for (const book of books) {
+      const card = node('button', 'book-card')
+      card.type = 'button'
+      card.title = book.title
+      card.setAttribute('aria-label', `阅读 ${book.title}`)
+      const visual = node('span', `book-visual visual-${book.format}`)
+      visual.append(cover(book))
+      const info = node('span', 'book-info')
+      const percent = progress(book)
+      info.append(node('strong', '', book.title), node('span', 'book-meta',
+        snapshot.reading[book.id]?.openedAt ? `${book.format.toUpperCase()} · 已读 ${percent}%`
+          : book.author ?? book.format.toUpperCase()))
+      card.append(visual, info)
+      card.addEventListener('click', () => void openBook(book))
+      grid.append(card)
+    }
+  }
+  input.addEventListener('input', () => { query = input.value; updateShelf() })
+  updateShelf()
+  section.append(shelfHead, categories, grid)
+  main.append(section)
+  library.append(top, main)
+  root.replaceChildren(library)
+}
+
+function makeDialog(title: string, classes = '') {
+  dialog?.close()
+  const modal = node('dialog', `modal ${classes}`)
+  const heading = node('header', 'modal-heading')
+  const label = node('h2', '', title)
+  label.id = 'dialog-heading'
+  modal.setAttribute('aria-labelledby', label.id)
+  heading.append(label, button('关闭', 'close', () => modal.close()))
+  modal.append(heading)
+  document.body.append(modal)
+  dialog = modal
+  modal.addEventListener('close', () => {
+    if (dialog === modal) dialog = undefined
+    modal.remove()
+    reader?.recheckPointer()
+  }, { once: true })
+  modal.addEventListener('click', event => {
+    if (event.target !== modal) return
+    const rect = modal.getBoundingClientRect()
+    if (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom) modal.close()
+  })
+  return modal
+}
+
+function setting<K extends keyof Settings>(key: K, value: Settings[K]) {
+  settingsQueue = settingsQueue.then(async () => {
+    snapshot.settings = await api.saveSettings({ [key]: value })
+    syncTheme()
+    reader?.refresh()
+  }).catch(error => announce(`保存设置失败：${message(error)}`, 4500))
+}
+
+function showSettings() {
+  const modal = makeDialog('设置')
+  const body = node('div', 'settings-body')
+  function select<K extends 'theme' | 'hdr' | 'layout'>(
+    key: K, label: string, detail: string, values: [Settings[K], string][],
+  ) {
+    const row = node('label', 'setting-row')
+    const copy = node('span', 'setting-copy')
+    copy.append(node('strong', '', label), node('small', '', detail))
+    const options = node('select')
+    for (const [value, text] of values) options.add(new Option(text, value))
+    options.value = snapshot.settings[key]
+    options.addEventListener('change', () => setting(key, options.value as Settings[K]))
+    row.append(copy, options)
+    body.append(row)
+  }
+  select('theme', '显示主题', '同时应用于书库和阅读页面。', [['system', '跟随系统'], ['light', '浅色'], ['dark', '夜间']])
+  select('layout', '阅读布局', '自动布局会在较宽的屏幕上展示双页。', [['auto', '自动'], ['single', '单页'], ['spread', '双页']])
+  select('hdr', 'PDF HDR 显示', hdrDisplay.matches ? '系统报告支持 HDR，浅色 PDF 将尝试启用。'
+    : '当前显示为 SDR。可在 Windows 显示设置中启用 HDR。', [['auto', '自动'], ['off', '关闭']])
+  const reminder = node('div', 'setting-row')
+  const reminderCopy = node('span', 'setting-copy')
+  reminderCopy.append(node('strong', '', '每日阅读提醒'), node('small', '', '简页运行时，按本机时间发送通知。'))
+  const reminderControls = node('span', 'reminder-controls')
+  const reminderActive = node('input')
+  reminderActive.type = 'checkbox'
+  reminderActive.checked = Boolean(snapshot.settings.reminder)
+  reminderActive.setAttribute('aria-label', '启用每日阅读提醒')
+  const time = node('input')
+  time.type = 'time'
+  time.value = snapshot.settings.reminder || '20:00'
+  time.disabled = !reminderActive.checked
+  time.setAttribute('aria-label', '每日阅读提醒时间')
+  reminderActive.addEventListener('change', () => {
+    time.disabled = !reminderActive.checked
+    setting('reminder', reminderActive.checked ? time.value || '20:00' : '')
+  })
+  time.addEventListener('change', () => { if (time.value) setting('reminder', time.value) })
+  reminderControls.append(reminderActive, time)
+  reminder.append(reminderCopy, reminderControls)
+  body.append(reminder)
+  const location = node('div', 'setting-row folder-setting')
+  const path = node('span', 'setting-copy')
+  path.append(node('strong', '', '书库位置'), node('small', '', snapshot.directory))
+  location.append(path, button('打开文件夹', 'folder', () => {
+    void api.openFolder().catch(error => announce(message(error)))
+  }, 'button secondary', true))
+  body.append(location)
+  modal.append(body)
+  modal.showModal()
+}
+
+function requestPassword(incorrect: boolean) {
+  const modal = makeDialog('输入 PDF 密码')
+  const form = node('form', 'password-form')
+  const password = node('input')
+  password.type = 'password'
+  password.required = true
+  password.autofocus = true
+  password.setAttribute('aria-label', 'PDF 密码')
+  const submit = node('button', 'button primary', '打开 PDF')
+  submit.type = 'submit'
+  form.append(node('p', 'help', incorrect ? '密码不正确，请重试。' : '这本 PDF 需要密码才能打开。'), password, submit)
+  modal.append(form)
+  modal.showModal()
+  return new Promise<string | undefined>(resolve => {
+    form.addEventListener('submit', event => {
+      event.preventDefault()
+      resolve(password.value)
+      modal.close()
+    })
+    modal.addEventListener('close', () => resolve(undefined), { once: true })
+  })
+}
+
+async function openBook(book: Book) {
+  if (opening || reader) return
+  opening = true
+  announce(`正在打开《${book.title}》…`, 8000)
+  let documentReader: DocumentReader | undefined
+  try {
+    if (book.format === 'pdf') {
+      const { openPdf } = await import('./pdf')
+      let password: string | undefined
+      while (!documentReader) {
+        try {
+          documentReader = await openPdf(book.id, password)
+        } catch (error) {
+          if (!(error instanceof Error) || error.name !== 'PasswordException') throw error
+          password = await requestPassword(password !== undefined)
+          if (password === undefined) return
+        }
+      }
+    } else {
+      const { openReflow } = await import('./reflow')
+      documentReader = await openReflow(book)
+    }
+    reader = new Reader(book, documentReader)
+    await reader.start()
+  } catch (error) {
+    if (reader) exitReader()
+    else documentReader?.dispose()
+    announce(`无法打开《${book.title}》：${message(error)}`, 6500)
+  } finally {
+    opening = false
+    if (toast.textContent?.startsWith('正在打开')) toast.classList.remove('visible')
+  }
+}
+
+function exitReader() {
+  dialog?.close()
+  reader?.dispose()
+  reader = undefined
+  renderLibrary()
+}
+
+class Reader {
+  private readonly view = node('main', 'reader')
+  private readonly stage = node('div', 'stage')
+  private readonly spreadNode = node('div', 'spread')
+  private readonly status = node('span', 'reader-status')
+  private readonly meter = progressBar(0)
+  private readonly hdrStatus = node('span', 'hdr-status')
+  private readonly back = button('上一页', 'previous', () => this.turn(-1))
+  private readonly forward = button('下一页', 'next', () => this.turn(1))
+  private readonly mark = button('添加书签', 'bookmark', () => void this.toggleBookmark())
+  private readonly observer = new ResizeObserver(() => this.refresh())
+  private current?: Spread
+  private displayed: HTMLElement[] = []
+  private anchor: Locator
+  private geometry?: Geometry
+  private busy = false
+  private disposed = false
+  private pendingRefresh = false
+  private resizeTimer = 0
+  private pointerTimer = 0
+  private pointer?: number
+  private animation?: Animation
+  private warmTimer = 0
+
+  constructor(private readonly book: Book, private readonly source: DocumentReader) {
+    this.anchor = snapshot.reading[book.id]?.locator ?? firstPage
+    this.view.setAttribute('aria-label', `阅读《${book.title}》`)
+    this.spreadNode.setAttribute('aria-label', '当前书页')
+    this.stage.append(this.spreadNode)
+
+    const top = node('div', 'edge top-edge')
+    const tools = node('div', 'reader-top')
+    const title = node('div', 'reader-title')
+    title.append(button('返回书库', 'back', exitReader), node('strong', '', book.title))
+    const actions = node('div', 'reader-actions')
+    actions.append(this.hdrStatus, this.mark, button('书签列表', 'marked', () => this.showBookmarks()),
+      button('设置', 'settings', showSettings))
+    tools.append(title, actions)
+    top.append(tools)
+
+    const bottom = node('div', 'edge bottom-edge')
+    const navigation = node('div', 'reader-bottom')
+    const controls = node('div', 'reader-controls')
+    this.status.setAttribute('aria-live', 'polite')
+    controls.append(this.back, this.status, this.forward)
+    navigation.append(controls, this.meter)
+    bottom.append(navigation)
+    this.view.append(this.stage, top, bottom)
+    this.view.addEventListener('pointermove', event => {
+      this.pointer = event.clientY
+      this.recheckPointer()
+    })
+    this.view.addEventListener('pointerleave', () => {
+      this.pointer = undefined
+      this.recheckPointer()
+    })
+  }
+
+  async start() {
+    root.replaceChildren(this.view)
+    await this.draw(this.anchor, 'open')
+    this.observer.observe(this.view)
+  }
+
+  private layout(): Geometry {
+    const available = this.view.clientWidth
+    const selected = snapshot.settings.layout
+    const count = selected === 'spread' || (selected === 'auto' && available >= 1000) ? 2 : 1
+    const width = Math.min(count === 1 ? 1050 : 1000, Math.floor((available - (count === 1 ? 44 : 68)) / count))
+    return { count, width, height: Math.max(320, this.view.clientHeight - 42) }
+  }
+
+  refresh() {
+    clearTimeout(this.resizeTimer)
+    this.resizeTimer = window.setTimeout(() => {
+      if (this.disposed) return
+      if (this.busy) { this.pendingRefresh = true; return }
+      void this.draw(this.anchor, 'refresh').catch(error => announce(message(error), 4500))
+    }, 100)
+  }
+
+  recheckPointer() {
+    clearTimeout(this.pointerTimer)
+    const height = this.view.clientHeight
+    const edge = Math.max(62, Math.min(108, height * 0.13))
+    this.view.dataset.top = String(this.pointer !== undefined && this.pointer < edge)
+    this.view.dataset.bottom = String(this.pointer !== undefined && this.pointer > height - edge)
+    this.view.dataset.pointer = String(this.view.dataset.top === 'true' || this.view.dataset.bottom === 'true')
+    if (this.view.dataset.pointer === 'true' && !dialog) {
+      this.pointerTimer = window.setTimeout(() => {
+        if (this.view.querySelector('.reader-top:hover, .reader-bottom:hover')) return
+        this.pointer = undefined
+        this.recheckPointer()
+      }, 2300)
+    }
+  }
+
+  private async pageView(page: Page, hdr: boolean) {
+    const face = node('div', 'page-face')
+    face.setAttribute('aria-label', page.label)
+    if (page.canvas) {
+      const wide = hdr ? await hdrCanvas(page.canvas) : null
+      if (wide) {
+        wide.className = 'pdf-page hdr-page'
+        face.append(wide)
+      } else {
+        const canvas = node('canvas', 'pdf-page')
+        canvas.width = page.canvas.width
+        canvas.height = page.canvas.height
+        canvas.style.cssText = page.canvas.style.cssText
+        canvas.getContext('2d')!.drawImage(page.canvas, 0, 0)
+        face.append(canvas)
+      }
+    }
+    if (page.content) face.append(page.content.cloneNode(true))
+    return face
+  }
+
+  private clearPrevious(children: HTMLElement[]) {
+    for (const face of children) {
+      for (const canvas of face.querySelectorAll<HTMLCanvasElement>('.hdr-page')) canvas.getContext('webgpu')?.unconfigure()
+    }
+  }
+
+  private async animate(oldPages: Page[], newPages: Page[], direction: 'next' | 'previous', layout: Geometry) {
+    if (reducedMotion.matches || oldPages.length === 0 || newPages.length === 0) return
+    const next = direction === 'next'
+    const double = layout.count === 2
+    const frontIndex = next && double && oldPages.length === 2 ? 1 : 0
+    const old = oldPages[frontIndex]
+    const reverse = newPages[next || !double || newPages.length === 1 ? 0 : 1]
+    const turned = node('div', `turned-sheet ${next ? 'turn-next' : 'turn-previous'}`)
+    turned.setAttribute('aria-hidden', 'true')
+    turned.style.width = `${layout.width}px`
+    turned.style.height = `${layout.height}px`
+    const front = await this.pageView(old, false)
+    const rear = await this.pageView(reverse, false)
+    front.classList.add('turn-front')
+    rear.classList.add('turn-back')
+    turned.append(front, rear)
+    const heldPage = double ? oldPages[next ? 0 : 1] : undefined
+    const held = heldPage && heldPage !== old ? await this.pageView(heldPage, false) : undefined
+    if (this.disposed) return
+    if (held) {
+      held.classList.add('held-sheet', next ? 'held-left' : 'held-right')
+      held.setAttribute('aria-hidden', 'true')
+      this.spreadNode.append(held)
+      held.animate([
+        { opacity: 1 },
+        { opacity: 1, offset: .55 },
+        { opacity: 0, offset: .62 },
+        { opacity: 0 },
+      ], { duration: 400, fill: 'both' })
+    }
+    this.spreadNode.append(turned)
+    const end = next ? -180 : 180
+    this.animation = turned.animate([
+      { transform: 'rotateY(0deg)' },
+      { transform: `rotateY(${end * .52}deg)`, offset: .57 },
+      { transform: `rotateY(${end}deg)` },
+    ], { duration: 400, easing: 'cubic-bezier(.27,.63,.27,1)', fill: 'both' })
+    await this.animation.finished.catch(() => {})
+    turned.remove()
+    held?.remove()
+    this.animation = undefined
+  }
+
+  private async draw(position: Locator, reason: 'open' | 'refresh' | 'next' | 'previous' | 'jump') {
+    if (this.busy || this.disposed) return
+    this.busy = true
+    this.view.setAttribute('aria-busy', 'true')
+    clearTimeout(this.warmTimer)
+    try {
+      const layout = this.layout()
+      const spread = await this.source.spread(position, layout)
+      if (this.disposed) return
+      // Night mode uses SDR paper colors. A high-range display alone does not guarantee a usable GPU canvas.
+      const useHdr = this.book.format === 'pdf' && snapshot.settings.hdr === 'auto' &&
+        document.documentElement.dataset.theme === 'light' && hdrDisplay.matches
+      const faces: HTMLElement[] = []
+      for (const page of spread.pages) faces.push(await this.pageView(page, useHdr))
+      if (this.disposed) { this.clearPrevious(faces); return }
+      const old = this.current
+      const previousGeometry = this.geometry
+      this.geometry = layout
+      this.spreadNode.dataset.count = String(layout.count)
+      this.spreadNode.style.setProperty('--page-width', `${layout.width}px`)
+      this.spreadNode.style.setProperty('--page-height', `${layout.height}px`)
+      this.clearPrevious(this.displayed)
+      this.displayed = faces
+      const slots = faces.map(face => {
+        const slot = node('div', 'page-slot')
+        slot.append(face)
+        return slot
+      })
+      if (layout.count === 2 && slots.length === 1) slots.push(node('div', 'page-slot placeholder'))
+      this.spreadNode.replaceChildren(...slots)
+      if (old && previousGeometry?.width === layout.width && previousGeometry?.height === layout.height &&
+          (reason === 'next' || reason === 'previous')) {
+        await this.animate(old.pages, spread.pages, reason, layout)
+      }
+      if (this.disposed) return
+      this.current = spread
+      this.status.textContent = spread.label
+      this.status.title = spread.label
+      this.back.disabled = !spread.previous
+      this.forward.disabled = !spread.next
+      this.meter.value = spread.progress
+      const hdrActive = faces.some(face => face.querySelector('.hdr-page'))
+      this.hdrStatus.hidden = this.book.format !== 'pdf'
+      this.hdrStatus.textContent = hdrActive ? 'HDR' : 'SDR'
+      this.hdrStatus.title = hdrActive ? 'PDF 高动态范围映射已启用' : 'PDF 当前以标准动态范围显示'
+      if (reason !== 'refresh') {
+        this.anchor = spread.locator
+        const id = this.book.id
+        void api.updateReading(id, { kind: 'position', locator: spread.locator, progress: spread.progress })
+          .then(reading => { snapshot.reading[id] = reading })
+          .catch(error => announce(`保存阅读进度失败：${message(error)}`, 5500))
+      }
+      this.syncBookmark()
+      const upcoming = spread.next
+      if (upcoming) this.warmTimer = window.setTimeout(() => this.source.warm?.(upcoming, layout), 120)
+    } finally {
+      this.busy = false
+      this.view.removeAttribute('aria-busy')
+      if (this.pendingRefresh && !this.disposed) {
+        this.pendingRefresh = false
+        this.refresh()
+      }
+    }
+  }
+
+  turn(direction: -1 | 1) {
+    const target = direction === 1 ? this.current?.next : this.current?.previous
+    if (!target) return
+    void this.draw(target, direction === 1 ? 'next' : 'previous').catch(error => announce(message(error), 5500))
+  }
+
+  private syncBookmark() {
+    const marked = this.current && snapshot.reading[this.book.id]?.bookmarks.some(bookmark =>
+      sameLocation(bookmark.locator, this.current!.locator))
+    this.mark.setAttribute('aria-pressed', String(Boolean(marked)))
+    const label = marked ? '移除此页书签' : '添加书签'
+    this.mark.setAttribute('aria-label', label)
+    this.mark.title = label
+  }
+
+  async toggleBookmark() {
+    const current = this.current
+    if (!current || this.busy) return
+    this.mark.disabled = true
+    try {
+      const existing = snapshot.reading[this.book.id]?.bookmarks.find(bookmark => sameLocation(bookmark.locator, current.locator))
+      const action = existing ? { kind: 'remove', id: existing.id } as const
+        : { kind: 'add', locator: current.locator, label: current.pages[0].label } as const
+      snapshot.reading[this.book.id] = await api.updateReading(this.book.id, action)
+      this.syncBookmark()
+      announce(existing ? '已移除书签' : '已保存书签')
+    } catch (error) {
+      announce(`保存书签失败：${message(error)}`, 4500)
+    } finally {
+      this.mark.disabled = false
+    }
+  }
+
+  showBookmarks() {
+    const modal = makeDialog('书签', 'bookmarks-dialog')
+    const list = node('div', 'bookmarks-list')
+    const render = () => {
+      list.replaceChildren()
+      const bookmarks = snapshot.reading[this.book.id]?.bookmarks ?? []
+      if (!bookmarks.length) {
+        list.append(node('p', 'help', '按 B 将当前书页添加到书签。'))
+        return
+      }
+      for (const bookmark of bookmarks) {
+        const row = node('div', 'bookmark-row')
+        row.append(
+          button(bookmark.label, 'bookmark', () => {
+            modal.close()
+            void this.draw(bookmark.locator, 'jump').catch(error => announce(message(error)))
+          }, 'button bookmark-link', true),
+          button('删除书签', 'close', () => {
+            void api.updateReading(this.book.id, { kind: 'remove', id: bookmark.id }).then(reading => {
+              snapshot.reading[this.book.id] = reading
+              this.syncBookmark()
+              render()
+            }).catch(error => announce(message(error)))
+          }),
+        )
+        list.append(row)
+      }
+    }
+    render()
+    modal.append(list)
+    modal.showModal()
+  }
+
+  dispose() {
+    this.disposed = true
+    this.observer.disconnect()
+    this.animation?.cancel()
+    clearTimeout(this.warmTimer)
+    clearTimeout(this.pointerTimer)
+    clearTimeout(this.resizeTimer)
+    this.clearPrevious(this.displayed)
+    this.source.dispose()
+  }
+}
+
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented) return
+  const key = event.key.toLowerCase()
+  if ((event.ctrlKey && key === 'q') || (event.altKey && key === 'f4')) {
+    event.preventDefault()
+    void api.quit()
+    return
+  }
+  if (key === 'f11') {
+    event.preventDefault()
+    void api.toggleFullscreen()
+    return
+  }
+  if (dialog?.open || !reader || event.altKey || event.ctrlKey || event.metaKey) return
+  if (key === 'escape') {
+    event.preventDefault()
+    exitReader()
+  } else if (key === 'arrowright' || key === 'pagedown' || (key === ' ' && !event.shiftKey && !(event.target instanceof HTMLButtonElement))) {
+    event.preventDefault()
+    reader.turn(1)
+  } else if (key === 'arrowleft' || key === 'pageup' || (key === ' ' && event.shiftKey)) {
+    event.preventDefault()
+    reader.turn(-1)
+  } else if (key === 'b' && !event.repeat) {
+    event.preventDefault()
+    void reader.toggleBookmark()
+  } else if (key === 'm' && !event.repeat) {
+    event.preventDefault()
+    reader.showBookmarks()
+  }
+})
+
+systemDark.addEventListener('change', () => {
+  if (!snapshot) return
+  syncTheme()
+  reader?.refresh()
+})
+hdrDisplay.addEventListener('change', () => reader?.refresh())
+
+api.getLibrary().then(data => {
+  snapshot = data
+  syncTheme()
+  renderLibrary()
+}).catch(error => {
+  root.replaceChildren(node('p', 'startup-error', `无法打开书库：${message(error)}`))
+})
