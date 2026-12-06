@@ -10,16 +10,16 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-release
   cancel-in-progress: false
 
 jobs:
-  release:
+  package:
     if: github.ref == 'refs/heads/main'
-    runs-on: windows-2025
+    runs-on: ubuntu-24.04
     env:
       RELEASE_VERSION: ${{ inputs.version }}
     steps:
@@ -34,36 +34,60 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - name: Check version and install dependencies
-        shell: pwsh
         run: |
-          $version = node -p 'require("./package.json").version'
-          if ($env:RELEASE_VERSION -ne $version -or $version -notmatch '^\d+\.\d+\.\d+$') {
-            throw 'The release version must match package.json.'
-          }
-          if (!(Test-Path "docs/releases/v$version.md")) { throw 'Missing release notes.' }
+          version="$(node -p 'require("./package.json").version')"
+          [[ "$RELEASE_VERSION" == "$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -f "docs/releases/v$version.md"
           npm ci
+      - name: Install NSIS and the shortcut plugin
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y nsis p7zip-full
+          archive="$RUNNER_TEMP/nsis-resources.7z"
+          resources="$RUNNER_TEMP/nsis-resources"
+          curl -fLsS --retry 3 'https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-resources-3.4.1/nsis-resources-3.4.1.7z' -o "$archive"
+          printf '593a9a92ef958321293ac6a2ee61e64bf1bd543142a5bd6b3d310709cc924103  %s\n' "$archive" | sha256sum --check
+          7z x "-o$resources" "$archive"
+          printf 'JIANYE_NSIS_PLUGINS=%s/plugins/x86-unicode\n' "$resources" >> "$GITHUB_ENV"
+      - name: Package Windows x64 installer
+        run: |
+          if ! npm run dist:win 2>&1 | tee "$RUNNER_TEMP/packaging.log"; then
+            printf '::error title=Packaging failed::%s\n' "$(grep -Ei 'error|failed|abort' "$RUNNER_TEMP/packaging.log" | tail -4 | tr '\n' ' ')"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jianye-windows-installer
+          path: |
+            release/Jianye-Reader-${{ inputs.version }}-win-x64-Setup.exe
+            release/Jianye-Reader-${{ inputs.version }}-win-x64-Setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  release:
+    needs: package
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: jianye-windows-installer
+          path: release
       - name: Test the local library
         run: npm test
-      - name: Install NSIS and the shortcut plugin
-        shell: pwsh
-        run: |
-          choco install nsis --version=3.11.0 --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw 'NSIS install failed.' }
-          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
-          if (!(Test-Path $nsis)) { throw 'makensis.exe was not found.' }
-          $archive = Join-Path $env:RUNNER_TEMP 'nsis-resources.7z'
-          $resources = Join-Path $env:RUNNER_TEMP 'nsis-resources'
-          Invoke-WebRequest 'https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis-resources-3.4.1/nsis-resources-3.4.1.7z' -OutFile $archive
-          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
-          if ($hash -ne '593a9a92ef958321293ac6a2ee61e64bf1bd543142a5bd6b3d310709cc924103') {
-            throw 'NSIS resource checksum mismatch.'
-          }
-          7z x "-o$resources" $archive
-          if ($LASTEXITCODE -ne 0) { throw 'NSIS resource extraction failed.' }
-          "MAKENSIS=$nsis" >> $env:GITHUB_ENV
-          "JIANYE_NSIS_PLUGINS=$resources\plugins\x86-unicode" >> $env:GITHUB_ENV
-      - name: Package Windows x64 installer
-        run: npm run dist:win
       - name: Check custom install, native WebView2 reading and library retention
         shell: pwsh
         run: |
@@ -75,7 +99,7 @@ jobs:
           $install = Join-Path $env:RUNNER_TEMP 'Jianye Smoke'
           $result = Start-Process -FilePath $installer -ArgumentList "/S /D=$install" -Wait -PassThru
           if ($result.ExitCode -ne 0 -or !(Test-Path "$install\Jianye Reader.exe") -or !(Test-Path "$install\Library")) {
-            throw 'Custom directory installation failed.'
+            throw "Custom directory installation failed ($($result.ExitCode))."
           }
           $runtimePaths = @(
             "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe",
@@ -92,8 +116,12 @@ jobs:
           foreach ($mode in @('first', 'restart')) {
             $reader = Start-Process "$install\Jianye Reader.exe" -PassThru
             try {
-              node test/desktop-smoke.mjs $mode
-              if ($LASTEXITCODE -ne 0) { throw "Native desktop smoke test failed ($mode)." }
+              $result = node test/desktop-smoke.mjs $mode 2>&1
+              $result | Write-Host
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "::error title=Native smoke test failed::$($result -join ' ')"
+                throw "Native desktop smoke test failed ($mode)."
+              }
               if (!$reader.WaitForExit(12000)) { throw 'The app did not exit.' }
             } finally {
               if (!$reader.HasExited) { $reader.Kill() }
