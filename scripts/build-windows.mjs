@@ -17,6 +17,8 @@ const files = [
   'Microsoft.Web.WebView2.Core.dll',
   'Microsoft.Web.WebView2.WinForms.dll',
   'runtimes/win-x64/native/WebView2Loader.dll',
+  'WebView2-LICENSE.txt',
+  'WebView2-NOTICE.txt',
 ]
 for (const file of files) await cp(resolve(build, file), resolve(stage, file.split('/').at(-1)))
 await cp('dist/renderer', resolve(stage, 'renderer'), { recursive: true })

@@ -89,7 +89,6 @@ draw.line((256, 182, 256, 350), fill="#7095d0", width=10)
 for x in (133, 284):
     for y in (218, 252, 286):
         draw.rounded_rectangle((x, y, x + 90, y + 9), radius=4, fill="#7198d7")
-icon.resize((256, 256), Image.Resampling.LANCZOS).save(ROOT / "assets/app-icon.png")
 icon.resize((256, 256), Image.Resampling.LANCZOS).save(
     ROOT / "packaging/jianye.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
 )
