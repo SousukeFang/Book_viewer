@@ -7,6 +7,8 @@ export type Settings = {
   theme: 'system' | 'light' | 'dark'
   hdr: 'auto' | 'off'
   layout: 'auto' | 'single' | 'spread'
+  turn: 'curl' | 'slide' | 'fade' | 'instant'
+  libraryView: 'grid' | 'list'
   reminder: string
 }
 export type Snapshot = {

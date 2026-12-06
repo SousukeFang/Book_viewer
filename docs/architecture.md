@@ -25,6 +25,9 @@ flowchart LR
 - [src/renderer/pdf.ts](../src/renderer/pdf.ts) 按需读取 PDF 文件，使用 Worker 解码，按窗口的实际像素密度渲染。可见页并行准备，并预热下一跨页。页面缓存同时限制页数和总像素数。
 - [src/renderer/reflow.ts](../src/renderer/reflow.ts) 按 EPUB 的 spine 顺序解析章节，使用本地文字位置重新分页。界面只显示提取的文字和位图。
 - [src/renderer/hdr.ts](../src/renderer/hdr.ts) 在高动态范围显示器和可用 GPU 上使用 `rgba16float` 画布与 `extended` 色调映射。GPU 出错时自动回退 SDR。输入为 PDF.js 的 SDR 栅格，原始 HDR 图像解码尚未实现。
-- [src/renderer/app.ts](../src/renderer/app.ts) 实现书库、阅读控制、边缘显示和 3D 翻页。系统主题、HDR 信号和尺寸变化会刷新书页。
+- [src/renderer/app.ts](../src/renderer/app.ts) 实现书库、阅读控制和边缘显示。系统主题、HDR 信号和尺寸变化会刷新书页。
+
+- [motion.ts](../src/renderer/motion.ts) 按圆柱卷纸几何投影轻量条带，实现双向卷页。纸面纹理按需生成并在翻动结束后释放。开合书和其他转场通过 Web Animations 实现。
+- [covers.ts](../src/renderer/covers.ts) 按可见性排队渲染 PDF 首页封面，内存缓存有上限。书名根据卡片的实际可用宽度测量。
 
 新增图书格式时，在原生书库中声明格式、导入筛选及大小限制，再实现 `DocumentReader`，最后更新界面和文档。

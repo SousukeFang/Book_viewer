@@ -57,6 +57,9 @@ async function key(value, code, windowsVirtualKeyCode) {
 }
 
 try {
+  const mode = process.argv[2]
+  const legacy = mode === 'legacy'
+  const upgrade = mode === 'upgrade'
   await until(() => evaluate("!!document.querySelector('.hero-button')"), 'library bridge')
   await send('Emulation.setDeviceMetricsOverride', { width: 2560, height: 1440, deviceScaleFactor: 1, mobile: false })
   assert.equal(await evaluate('window.isSecureContext'), true)
@@ -64,8 +67,25 @@ try {
     const data = await window.jianye.read('guide', 0, 5)
     return new TextDecoder().decode(data)
   })()`), '%PDF-')
+  if (upgrade) {
+    await until(() => evaluate("!!document.querySelector('.book-card .cover-preview')"), 'PDF first-page cover')
+    await evaluate(`(() => {
+      window.__motions = [];
+      new MutationObserver(records => {
+        for (const record of records) for (const element of record.addedNodes) {
+          if (element instanceof HTMLElement && element.matches('.page-curl, .turn-layer, .book-transition')) {
+            window.__motions.push(element.className);
+          }
+        }
+      }).observe(document.body, {childList: true, subtree: true});
+      document.querySelector('[aria-label="列表展示"]').click();
+    })()`)
+    await until(() => evaluate("(async () => (await window.jianye.getLibrary()).settings.libraryView === 'list')()"),
+      'persisted list setting')
+    assert.equal(await evaluate("document.querySelector('.book-grid').dataset.view"), 'list')
+  }
   await evaluate("document.querySelector('.hero-button').click()")
-  const restart = process.argv[2] === 'restart'
+  const restart = mode === 'restart' || upgrade
   const spread = restart ? '3–4 / 6' : '1–2 / 6'
   try {
     await until(() => evaluate(`document.querySelector('.reader-status')?.textContent === '${spread}'`),
@@ -75,14 +95,52 @@ try {
     throw error
   }
   assert.equal(await evaluate("document.querySelectorAll('.pdf-page').length"), 2)
+  await until(() => evaluate("!document.querySelector('.book-transition')"), 'reader animations to settle')
   if (!restart) {
     await key('ArrowRight', 'ArrowRight', 39)
     await until(() => evaluate("document.querySelector('.reader-status')?.textContent === '3–4 / 6'"), 'keyboard turn')
     await key('b', 'KeyB', 66)
   }
   await until(() => evaluate("!!document.querySelector('[aria-label=\"移除此页书签\"]')"), 'bookmark')
+  if (legacy) {
+    await until(() => evaluate("(async () => (await window.jianye.getLibrary()).reading.guide.locator.offset === 2)()"),
+      'saved legacy position')
+    console.log('v0.1.0 is ready for an in-place upgrade while running.')
+  }
+  if (upgrade) {
+    await until(() => evaluate("window.__motions.includes('book-transition') && !document.querySelector('.book-transition')"),
+      'finished book opening animation')
+    for (const [effect, direction, target, animation] of [
+      ['curl', 'Left', '1–2 / 6', 'page-curl'],
+      ['slide', 'Right', '3–4 / 6', 'spread turn-layer'],
+      ['fade', 'Left', '1–2 / 6', 'spread turn-layer'],
+      ['instant', 'Right', '3–4 / 6', null],
+    ]) {
+      await evaluate(`(() => {
+        document.querySelector('.reader [aria-label="设置"]').click();
+        const select = [...document.querySelectorAll('dialog select')].find(select => select.querySelector('[value="curl"]'));
+        select.value = '${effect}';
+        select.dispatchEvent(new Event('change'));
+        document.querySelector('dialog').close();
+        window.__motions = [];
+      })()`)
+      await until(() => evaluate(`(async () => (await window.jianye.getLibrary()).settings.turn === '${effect}')()`),
+        'persisted turn setting')
+      await key('Arrow' + direction, 'Arrow' + direction, direction === 'Left' ? 37 : 39)
+      await until(() => evaluate(`document.querySelector('.reader-status')?.textContent === '${target}'`), effect)
+      const effects = await evaluate('window.__motions')
+      if (animation) assert(effects.includes(animation), `${effect}: ${effects.join(', ')}`)
+      else assert.deepEqual(effects, [])
+    }
+    await evaluate('window.__motions = []')
+    await key('Escape', 'Escape', 27)
+    await until(() => evaluate("window.__motions.includes('book-transition') && !document.querySelector('.reader')"),
+      'book closing animation')
+    assert.equal(await evaluate("document.querySelector('.book-grid').dataset.view"), 'list')
+    console.log('The upgraded app retained the legacy bookmark and used the PDF cover, list view, and all four turn modes.')
+  }
   console.log(restart ? 'Native restart restored the saved spread and bookmark.' : 'Native WebView2 rendered, turned and bookmarked the PDF.')
-  await evaluate('void window.jianye.quit()').catch(() => {})
+  if (!legacy) await evaluate('void window.jianye.quit()').catch(() => {})
 } finally {
   socket.close()
 }

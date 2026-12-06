@@ -2,17 +2,19 @@
 
 ## 安装与导入
 
-从 [GitHub Releases](https://github.com/SousukeFang/Book_viewer/releases) 下载 Windows x64 安装包。双击安装包并选择一个当前账户可写的文件夹。默认位置是 `%LOCALAPPDATA%\Programs\Jianye Reader`。安装后可用桌面或开始菜单的「简页」快捷方式启动。简页使用 Windows 11 随附的 WebView2 与 .NET Framework。若系统曾移除 WebView2，可通过 Windows 更新恢复。
+从 [GitHub Releases](https://github.com/SousukeFang/Book_viewer/releases) 下载 Windows x64 安装包。首次安装时双击安装包并选择一个当前账户可写的文件夹。已安装简页时，双击新版安装包会在原位置覆盖更新，结束后重新打开简页。默认位置是 `%LOCALAPPDATA%\Programs\Jianye Reader`。安装后可用桌面或开始菜单的「简页」快捷方式启动。简页使用 Windows 11 随附的 WebView2 与 .NET Framework。若系统曾移除 WebView2，可通过 Windows 更新恢复。
 
 在书库点击「导入书籍」。可多选 PDF、EPUB 和 TXT。简页复制原文件并按文件内容去重。PDF 支持最多 2 GiB，EPUB 支持最多 96 MiB，TXT 支持最多 12 MiB。TXT 可用 UTF-8、带 BOM 的 UTF-16、GB18030。商业 DRM 加密文件和固定版式 EPUB 暂无支持。EPUB 使用简页的字号和分页，支持标题、正文、引用和常见位图。
 
 如需检查下载，打开 PowerShell 并运行下面的命令。将输出与 Releases 上的 `.sha256` 文件比较。
 
 ```powershell
-Get-FileHash .\Jianye-Reader-0.1.0-win-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\Jianye-Reader-0.2.0-win-x64-Setup.exe -Algorithm SHA256
 ```
 
-## 阅读操作
+## 书库与阅读操作
+
+在书库点击右上角的封面或列表图标切换视图。PDF 的第一页就是书架上的封面。长书名在封面视图最多显示两行，仍放不下时保留书名首尾，鼠标悬停显示全名。点击封面展开阅读，按 `Esc` 合上返回书库。
 
 | 操作 | 快捷键或位置 |
 | --- | --- |
@@ -27,7 +29,7 @@ Get-FileHash .\Jianye-Reader-0.1.0-win-x64-Setup.exe -Algorithm SHA256
 
 书签和位置会在阅读时保存。退出再打开，从书库顶部点「继续阅读」，也可直接点对应书籍。双页模式下，书签定位到当前跨页的起始位置。EPUB 和 TXT 的书签按文字位置保存，窗口大小变化后会自动定位到包含该位置的书页。
 
-自动布局会在有效宽度达到 1000 CSS 像素时启用双页。可在「设置 → 阅读布局」手动选择单页或双页。系统开启减少动态效果时，翻页直接切换。
+自动布局会在有效宽度达到 1000 CSS 像素时启用双页。可在「设置 → 阅读布局」手动选择单页或双页。在「设置 → 翻页效果」选择书页卷起、平滑滑动、淡入淡出或直接切换。卷页从下方外角抬起，前翻从右下角开始。系统开启减少动态效果时，开书、合书和翻页直接切换。
 
 ## HDR、主题与提醒
 
@@ -42,7 +44,7 @@ PDF.js 输出 SDR 书页，简页对浅色 PDF 的高光做有限的 HDR 映射�
 ## 备份、换目录和卸载
 
 - **备份**。关闭简页，通过文件资源管理器复制安装目录下的整个 `Library` 文件夹。里面的 `Books` 是图书副本，`library.json` 保存书目、书签、进度和设置。
-- **原目录升级**。关闭简页，运行新安装程序并选原安装目录。安装程序会更新应用文件。
+- **原目录升级**。双击新版安装程序即可。安装程序会关闭运行中的简页，沿用原安装目录，并在更新结束后启动新版。书籍、阅读进度、书签和设置会保留。
 - **更换安装目录**。备份 `Library`，从 Windows 的「已安装的应用」卸载旧版。安装到新目录后，在简页关闭时把备份的 `Library` 还原到新目录，再启动。
 - **找不到图书文件**。如果移走了 `Library\Books` 中的文件，重新导入该文件可以恢复原条目，并保留已有书签与进度。
 

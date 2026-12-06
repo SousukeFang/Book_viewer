@@ -22,7 +22,9 @@ const deleting = []
 async function appendManifest(relative = '') {
   const entries = await readdir(resolve(unpacked, relative), { withFileTypes: true })
   entries.sort((a, b) => a.name.localeCompare(b.name, 'en'))
-  adding.push(`SetOutPath "$INSTDIR${escaped(windowsPath(relative))}"`)
+  const renderer = relative === 'renderer' || relative.startsWith('renderer/')
+  const base = renderer ? '$NextRenderer' : '$INSTDIR'
+  adding.push(`SetOutPath "${base}${escaped(windowsPath(renderer ? relative.slice(9) : relative))}"`)
   for (const file of entries.filter(entry => entry.isFile())) {
     const path = posix.join(relative, file.name)
     adding.push(`File "${escaped(resolve(unpacked, path))}"`)

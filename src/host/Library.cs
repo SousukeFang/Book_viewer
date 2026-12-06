@@ -25,6 +25,8 @@ namespace Jianye
         public string theme { get; set; } = "system";
         public string hdr { get; set; } = "auto";
         public string layout { get; set; } = "auto";
+        public string turn { get; set; } = "curl";
+        public string libraryView { get; set; } = "grid";
         public string reminder { get; set; } = "";
     }
 
@@ -294,6 +296,10 @@ namespace Jianye
                     next.settings.hdr = hdr;
                 if (values.TryGetValue("layout", out var layout) && (layout == "auto" || layout == "single" || layout == "spread"))
                     next.settings.layout = layout;
+                if (values.TryGetValue("turn", out var turn) && (turn == "curl" || turn == "slide" || turn == "fade" || turn == "instant"))
+                    next.settings.turn = turn;
+                if (values.TryGetValue("libraryView", out var view) && (view == "grid" || view == "list"))
+                    next.settings.libraryView = view;
                 if (values.TryGetValue("reminder", out var time) &&
                     (time.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(time, @"\A(?:[01]\d|2[0-3]):[0-5]\d\z")))
                     next.settings.reminder = time;

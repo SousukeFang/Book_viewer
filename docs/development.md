@@ -37,4 +37,4 @@ npm run dist:win
 
 在 `main` 更新 `package.json`、锁文件、`src/host/Jianye.csproj` 和 README 下载链接。在 `docs/releases/v<版本>.md` 准备发布说明。直接 push `main`，运行 `Windows Release` 工作流并填写版本号。
 
-工作流在 Linux runner 上交叉打包，并在 Windows runner 上检查自选目录、原生窗口中的双页 PDF、跨进程恢复的进度和书签、卸载后书库保留以及校验值，然后上传 Release 的两个文件。在目标设备检查 Windows 通知和真实 HDR 输出。
+工作流在 Linux runner 上交叉打包，并在 Windows runner 上检查自选目录、覆盖升级、原生窗口中的双页 PDF、跨进程恢复的进度和书签、卸载后书库保留以及校验值，然后上传 Release 的两个文件。在目标设备检查 Windows 通知和真实 HDR 输出。

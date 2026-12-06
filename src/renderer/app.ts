@@ -1,6 +1,8 @@
 import './bridge'
 import './style.css'
 import { hdrCanvas, hdrDisplay } from './hdr'
+import { cacheCover, clearShelfObservers, observeCover, observeTitle, pauseCovers, releaseShelfEntries } from './covers'
+import { animateBook, curlPage, play, prepareCurl, reducedMotion } from './motion'
 import { button, cover, icon, node } from './ui'
 import { firstPage, sameLocation } from './model'
 import type { Book, DocumentReader, Format, Geometry, Locator, Page, Settings, Snapshot, Spread } from './model'
@@ -9,11 +11,11 @@ const root = document.querySelector<HTMLDivElement>('#app')!
 const toast = document.querySelector<HTMLDivElement>('#toast')!
 const api = window.jianye
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 let snapshot: Snapshot
 let reader: Reader | undefined
 let dialog: HTMLDialogElement | undefined
 let opening = false
+let closing = false
 let importing = false
 let filter: Format | 'all' = 'all'
 let query = ''
@@ -80,6 +82,7 @@ async function importBooks() {
 }
 
 function renderLibrary() {
+  clearShelfObservers()
   const library = node('div', 'library')
   const top = node('header', 'library-header')
   const header = node('div', 'header-content')
@@ -114,9 +117,12 @@ function renderLibrary() {
     } else {
       copy.append(node('p', 'resume-description', '用一本小册子熟悉双页阅读、翻页快捷键和书签。'))
     }
-    copy.append(button(recent ? '继续阅读' : '打开指南', 'right', () => void openBook(featured), 'button hero-button', true))
     const art = node('div', 'resume-art')
-    art.append(cover(featured, true))
+    const jacket = cover(featured, true)
+    observeCover(featured, jacket)
+    art.append(jacket)
+    copy.append(button(recent ? '继续阅读' : '打开指南', 'right',
+      () => void openBook(featured, jacket), 'button hero-button', true))
     hero.append(copy, art)
     main.append(hero)
   }
@@ -142,9 +148,28 @@ function renderLibrary() {
     chip.addEventListener('click', () => { filter = type; updateShelf() })
     categories.append(chip)
   }
+  const controls = node('div', 'shelf-controls')
+  const views = node('div', 'view-switch')
+  views.setAttribute('role', 'group')
+  views.setAttribute('aria-label', '书库展示方式')
+  const gridButton = button('封面展示', 'grid', () => switchView('grid'))
+  const listButton = button('列表展示', 'list', () => switchView('list'))
+  views.append(gridButton, listButton)
+  controls.append(categories, views)
+  let view = snapshot.settings.libraryView ?? 'grid'
   const grid = node('div', 'book-grid')
+  function switchView(value: Settings['libraryView']) {
+    if (view === value) return
+    view = value
+    updateShelf()
+    setting('libraryView', value)
+  }
   function updateShelf() {
     for (const chip of categories.querySelectorAll('button')) chip.setAttribute('aria-pressed', String(chip.dataset.format === filter))
+    grid.dataset.view = view
+    gridButton.setAttribute('aria-pressed', String(view === 'grid'))
+    listButton.setAttribute('aria-pressed', String(view === 'list'))
+    releaseShelfEntries(grid)
     grid.replaceChildren()
     const books = snapshot.books.filter(book => (filter === 'all' || filter === book.format) &&
       book.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
@@ -158,25 +183,34 @@ function renderLibrary() {
       const card = node('button', 'book-card')
       card.type = 'button'
       card.title = book.title
+      card.dataset.bookId = book.id
       card.setAttribute('aria-label', `阅读 ${book.title}`)
       const visual = node('span', `book-visual visual-${book.format}`)
-      visual.append(cover(book))
+      const jacket = cover(book)
+      observeCover(book, jacket)
+      visual.append(jacket)
       const info = node('span', 'book-info')
       const percent = progress(book)
-      info.append(node('strong', '', book.title), node('span', 'book-meta',
+      const title = node('strong', 'book-title', book.title)
+      title.title = book.title
+      if (view === 'grid') observeTitle(title, book.title)
+      info.append(title, node('span', 'book-meta',
         snapshot.reading[book.id]?.openedAt ? `${book.format.toUpperCase()} · 已读 ${percent}%`
           : book.author ?? book.format.toUpperCase()))
       card.append(visual, info)
-      card.addEventListener('click', () => void openBook(book))
+      card.addEventListener('click', () => void openBook(book, jacket))
       grid.append(card)
     }
   }
   input.addEventListener('input', () => { query = input.value; updateShelf() })
   updateShelf()
-  section.append(shelfHead, categories, grid)
+  section.append(shelfHead, controls, grid)
   main.append(section)
   library.append(top, main)
-  root.replaceChildren(library)
+  const existing = root.querySelector('.library')
+  if (existing) existing.replaceWith(library)
+  else root.prepend(library)
+  return library
 }
 
 function makeDialog(title: string, classes = '') {
@@ -207,15 +241,15 @@ function makeDialog(title: string, classes = '') {
 function setting<K extends keyof Settings>(key: K, value: Settings[K]) {
   settingsQueue = settingsQueue.then(async () => {
     snapshot.settings = await api.saveSettings({ [key]: value })
-    syncTheme()
-    reader?.refresh()
+    if (key === 'theme') syncTheme()
+    if (key === 'theme' || key === 'hdr' || key === 'layout') reader?.refresh()
   }).catch(error => announce(`保存设置失败：${message(error)}`, 4500))
 }
 
 function showSettings() {
   const modal = makeDialog('设置')
   const body = node('div', 'settings-body')
-  function select<K extends 'theme' | 'hdr' | 'layout'>(
+  function select<K extends 'theme' | 'hdr' | 'layout' | 'turn'>(
     key: K, label: string, detail: string, values: [Settings[K], string][],
   ) {
     const row = node('label', 'setting-row')
@@ -230,6 +264,9 @@ function showSettings() {
   }
   select('theme', '显示主题', '同时应用于书库和阅读页面。', [['system', '跟随系统'], ['light', '浅色'], ['dark', '夜间']])
   select('layout', '阅读布局', '自动布局会在较宽的屏幕上展示双页。', [['auto', '自动'], ['single', '单页'], ['spread', '双页']])
+  select('turn', '翻页效果', '开启系统减少动画时会直接切换书页。', [
+    ['curl', '书页卷起'], ['slide', '平滑滑动'], ['fade', '淡入淡出'], ['instant', '直接切换'],
+  ])
   select('hdr', 'PDF HDR 显示', hdrDisplay.matches ? '系统报告支持 HDR，浅色 PDF 将尝试启用。'
     : '当前显示为 SDR。可在 Windows 显示设置中启用 HDR。', [['auto', '自动'], ['off', '关闭']])
   const reminder = node('div', 'setting-row')
@@ -287,10 +324,13 @@ function requestPassword(incorrect: boolean) {
   })
 }
 
-async function openBook(book: Book) {
-  if (opening || reader) return
+async function openBook(book: Book, jacket: HTMLElement) {
+  if (opening || closing || reader) return
   opening = true
-  announce(`正在打开《${book.title}》…`, 8000)
+  pauseCovers(true)
+  const loading = window.setTimeout(() => {
+    if (!reader && !dialog?.open) announce(`正在打开《${book.title}》…`, 8000)
+  }, 300)
   let documentReader: DocumentReader | undefined
   try {
     if (book.format === 'pdf') {
@@ -299,6 +339,7 @@ async function openBook(book: Book) {
       while (!documentReader) {
         try {
           documentReader = await openPdf(book.id, password)
+          if (password !== undefined) void cacheCover(book.id, documentReader).catch(() => {})
         } catch (error) {
           if (!(error instanceof Error) || error.name !== 'PasswordException') throw error
           password = await requestPassword(password !== undefined)
@@ -310,22 +351,46 @@ async function openBook(book: Book) {
       documentReader = await openReflow(book)
     }
     reader = new Reader(book, documentReader)
-    await reader.start()
+    await reader.start(jacket)
   } catch (error) {
-    if (reader) exitReader()
+    if (reader) {
+      reader.dispose()
+      reader = undefined
+      renderLibrary()
+    }
     else documentReader?.dispose()
     announce(`无法打开《${book.title}》：${message(error)}`, 6500)
   } finally {
     opening = false
+    clearTimeout(loading)
+    if (!reader) pauseCovers(false)
     if (toast.textContent?.startsWith('正在打开')) toast.classList.remove('visible')
   }
 }
 
-function exitReader() {
+async function exitReader() {
+  if (!reader || opening || closing) return
+  closing = true
   dialog?.close()
-  reader?.dispose()
-  reader = undefined
-  renderLibrary()
+  const current = reader
+  const library = renderLibrary()
+  library.inert = true
+  try {
+    await current.close(library)
+  } finally {
+    current.dispose()
+    reader = undefined
+    closing = false
+    library.inert = false
+    pauseCovers(false)
+  }
+}
+
+function playSlots(slots: HTMLElement[], direction: -1 | 1, duration: number, signal: AbortSignal) {
+  return Promise.all(slots.map(slot => play(slot, [
+    { transform: `translateX(${direction * 42}px)` },
+    { transform: 'translateX(0)' },
+  ], { duration, easing: 'cubic-bezier(.24,.69,.24,1)', fill: 'both' }, signal)))
 }
 
 class Reader {
@@ -339,6 +404,7 @@ class Reader {
   private readonly forward = button('下一页', 'next', () => this.turn(1))
   private readonly mark = button('添加书签', 'bookmark', () => void this.toggleBookmark())
   private readonly observer = new ResizeObserver(() => this.refresh())
+  private readonly motion = new AbortController()
   private current?: Spread
   private displayed: HTMLElement[] = []
   private anchor: Locator
@@ -349,7 +415,6 @@ class Reader {
   private resizeTimer = 0
   private pointerTimer = 0
   private pointer?: number
-  private animation?: Animation
   private warmTimer = 0
 
   constructor(private readonly book: Book, private readonly source: DocumentReader) {
@@ -361,7 +426,7 @@ class Reader {
     const top = node('div', 'edge top-edge')
     const tools = node('div', 'reader-top')
     const title = node('div', 'reader-title')
-    title.append(button('返回书库', 'back', exitReader), node('strong', '', book.title))
+    title.append(button('返回书库', 'back', () => void exitReader()), node('strong', '', book.title))
     const actions = node('div', 'reader-actions')
     actions.append(this.hdrStatus, this.mark, button('书签列表', 'marked', () => this.showBookmarks()),
       button('设置', 'settings', showSettings))
@@ -386,10 +451,43 @@ class Reader {
     })
   }
 
-  async start() {
-    root.replaceChildren(this.view)
+  async start(jacket: HTMLElement) {
+    const library = root.querySelector<HTMLElement>('.library')
+    if (library) library.inert = true
+    this.view.style.opacity = '0'
+    root.append(this.view)
     await this.draw(this.anchor, 'open')
+    const page = this.numberedPage()
+    if (page) {
+      if (toast.textContent?.startsWith('正在打开')) toast.classList.remove('visible')
+      await animateBook(jacket, page.getBoundingClientRect(), this.view, false)
+    }
+    this.view.style.opacity = ''
     this.observer.observe(this.view)
+  }
+
+  private numberedPage() {
+    return this.displayed.at(-1)?.firstElementChild
+  }
+
+  async close(library: HTMLElement) {
+    this.motion.abort()
+    this.observer.disconnect()
+    this.view.inert = true
+    const card = Array.from(library.querySelectorAll<HTMLElement>('[data-book-id]'))
+      .find(element => element.dataset.bookId === this.book.id)
+    const jacket = card?.querySelector<HTMLElement>('.cover') ??
+      library.querySelector<HTMLElement>('.resume-art .cover')
+    const page = this.numberedPage()
+    if (page && jacket) {
+      const rect = jacket.getBoundingClientRect()
+      if (rect.bottom < 0 || rect.top > innerHeight || !rect.width) {
+        const feature = library.querySelector<HTMLElement>('.resume-art .cover')
+        if (feature) await animateBook(feature, page.getBoundingClientRect(), this.view, true)
+      } else {
+        await animateBook(jacket, page.getBoundingClientRect(), this.view, true)
+      }
+    }
   }
 
   private layout(): Geometry {
@@ -425,7 +523,7 @@ class Reader {
     }
   }
 
-  private async pageView(page: Page, hdr: boolean, copy = false) {
+  private async pageView(page: Page, hdr: boolean) {
     const face = node('div', 'page-face')
     face.setAttribute('aria-label', page.label)
     if (page.canvas) {
@@ -434,8 +532,7 @@ class Reader {
         wide.className = 'pdf-page hdr-page'
         face.append(wide)
       } else {
-        const canvas = copy ? page.canvas.cloneNode(false) as HTMLCanvasElement : page.canvas
-        if (copy) canvas.getContext('2d')!.drawImage(page.canvas, 0, 0)
+        const canvas = page.canvas
         canvas.className = 'pdf-page'
         face.append(canvas)
       }
@@ -450,47 +547,65 @@ class Reader {
     }
   }
 
-  private async animate(oldPages: Page[], newPages: Page[], direction: 'next' | 'previous', layout: Geometry) {
-    if (reducedMotion.matches || oldPages.length === 0 || newPages.length === 0) return
-    const next = direction === 'next'
-    const double = layout.count === 2
-    const frontIndex = next && double && oldPages.length === 2 ? 1 : 0
-    const old = oldPages[frontIndex]
-    const reverse = newPages[next || !double || newPages.length === 1 ? 0 : 1]
-    const turned = node('div', `turned-sheet ${next ? 'turn-next' : 'turn-previous'}`)
-    turned.setAttribute('aria-hidden', 'true')
-    turned.style.width = `${layout.width}px`
-    turned.style.height = `${layout.height}px`
-    const front = await this.pageView(old, false, true)
-    const rear = await this.pageView(reverse, false, true)
-    front.classList.add('turn-front')
-    rear.classList.add('turn-back')
-    turned.append(front, rear)
-    const heldPage = double ? oldPages[next ? 0 : 1] : undefined
-    const held = heldPage && heldPage !== old ? await this.pageView(heldPage, false, true) : undefined
-    if (this.disposed) return
-    if (held) {
-      held.classList.add('held-sheet', next ? 'held-left' : 'held-right')
-      held.setAttribute('aria-hidden', 'true')
-      this.spreadNode.append(held)
-      held.animate([
-        { opacity: 1 },
-        { opacity: 1, offset: .55 },
-        { opacity: 0, offset: .62 },
-        { opacity: 0 },
-      ], { duration: 400, fill: 'both' })
+  private async showSpread(spread: Spread, faces: HTMLElement[], slots: HTMLElement[], direction?: -1 | 1) {
+    const mode = snapshot.settings.turn ?? 'curl'
+    const signal = this.motion.signal
+    const old = this.current
+    const oldFaces = this.displayed
+    const oldSlots = Array.from(this.spreadNode.children)
+    const animate = direction !== undefined && old && !reducedMotion.matches && mode !== 'instant'
+    const layer = node('div', 'spread turn-layer')
+    layer.setAttribute('aria-hidden', 'true')
+    layer.dataset.count = this.spreadNode.dataset.count
+    const frontIndex = direction === 1 && oldFaces.length === 2 ? 1 : 0
+    const front = oldFaces[frontIndex]?.firstElementChild
+    const hostRect = this.spreadNode.getBoundingClientRect()
+    const rect = front?.getBoundingClientRect()
+    let artwork: Awaited<ReturnType<typeof prepareCurl>> | undefined
+    try {
+      if (animate && mode === 'curl' && rect?.width) {
+        const backIndex = direction === -1 && spread.pages.length === 2 ? 1 : 0
+        artwork = await prepareCurl(old.pages[frontIndex], spread.pages[backIndex]).catch(() => undefined)
+      }
+      if (this.disposed || signal.aborted) {
+        this.clearPrevious(faces)
+        return
+      }
+      this.displayed = faces
+      this.spreadNode.replaceChildren(...slots)
+      if (!animate) return
+
+      if (artwork && rect && direction !== undefined) {
+        const stationary = oldSlots.map((slot, index) => index === frontIndex ? node('div', 'page-slot') : slot)
+        layer.append(...stationary)
+        this.spreadNode.append(layer)
+        await Promise.all([
+          curlPage(this.spreadNode, {
+            rect, hostRect, direction, single: this.geometry?.count === 1, artwork, signal,
+          }),
+          play(layer, [
+            { opacity: 1, offset: 0 }, { opacity: 1, offset: .92 }, { opacity: 0, offset: .95 }, { opacity: 0 },
+          ], { duration: 570, fill: 'both' }, signal),
+        ])
+      } else {
+        layer.append(...oldSlots)
+        this.spreadNode.append(layer)
+        const offset = `${direction === -1 ? '' : '-'}${Math.min(160, hostRect.width * .12)}px`
+        const frames: Keyframe[] = mode === 'slide'
+          ? [{ transform: 'translateX(0)', opacity: 1 }, { transform: `translateX(${offset})`, opacity: 0 }]
+          : [{ opacity: 1 }, { opacity: 0 }]
+        const duration = mode === 'slide' ? 285 : 220
+        await Promise.all([
+          play(layer, frames, { duration, easing: 'cubic-bezier(.24,.69,.24,1)', fill: 'both' }, signal),
+          ...(mode === 'slide' ? [playSlots(slots, direction ?? 1, duration, signal)] : []),
+        ])
+      }
+    } finally {
+      layer.remove()
+      artwork?.face.release()
+      artwork?.back.release()
+      this.clearPrevious(oldFaces)
     }
-    this.spreadNode.append(turned)
-    const end = next ? -180 : 180
-    this.animation = turned.animate([
-      { transform: 'rotateY(0deg)' },
-      { transform: `rotateY(${end * .52}deg)`, offset: .57 },
-      { transform: `rotateY(${end}deg)` },
-    ], { duration: 400, easing: 'cubic-bezier(.27,.63,.27,1)', fill: 'both' })
-    await this.animation.finished.catch(() => {})
-    turned.remove()
-    held?.remove()
-    this.animation = undefined
   }
 
   private async draw(position: Locator, reason: 'open' | 'refresh' | 'next' | 'previous' | 'jump') {
@@ -508,26 +623,22 @@ class Reader {
       const faces: HTMLElement[] = []
       for (const page of spread.pages) faces.push(await this.pageView(page, useHdr))
       if (this.disposed) { this.clearPrevious(faces); return }
-      const old = this.current
       const previousGeometry = this.geometry
       this.geometry = layout
       this.spreadNode.dataset.count = String(layout.count)
       this.spreadNode.style.setProperty('--page-width', `${layout.width}px`)
       this.spreadNode.style.setProperty('--page-height', `${layout.height}px`)
-      this.clearPrevious(this.displayed)
-      this.displayed = faces
       const slots = faces.map(face => {
         const slot = node('div', 'page-slot')
         slot.append(face)
         return slot
       })
       if (layout.count === 2 && slots.length === 1) slots.push(node('div', 'page-slot placeholder'))
-      this.spreadNode.replaceChildren(...slots)
-      if (old && previousGeometry?.width === layout.width && previousGeometry?.height === layout.height &&
-          (reason === 'next' || reason === 'previous')) {
-        await this.animate(old.pages, spread.pages, reason, layout)
-      }
-      if (this.disposed) return
+      const sameGeometry = previousGeometry?.width === layout.width && previousGeometry?.height === layout.height &&
+        previousGeometry.count === layout.count
+      const direction = sameGeometry ? reason === 'next' ? 1 : reason === 'previous' ? -1 : undefined : undefined
+      await this.showSpread(spread, faces, slots, direction)
+      if (this.disposed || this.motion.signal.aborted) return
       this.current = spread
       this.status.textContent = spread.label
       this.status.title = spread.label
@@ -627,12 +738,13 @@ class Reader {
   dispose() {
     this.disposed = true
     this.observer.disconnect()
-    this.animation?.cancel()
+    this.motion.abort()
     clearTimeout(this.warmTimer)
     clearTimeout(this.pointerTimer)
     clearTimeout(this.resizeTimer)
     this.clearPrevious(this.displayed)
     this.source.dispose()
+    this.view.remove()
   }
 }
 
@@ -649,10 +761,10 @@ document.addEventListener('keydown', event => {
     void api.toggleFullscreen()
     return
   }
-  if (dialog?.open || !reader || event.altKey || event.ctrlKey || event.metaKey) return
+  if (dialog?.open || !reader || opening || closing || event.altKey || event.ctrlKey || event.metaKey) return
   if (key === 'escape') {
     event.preventDefault()
-    exitReader()
+    void exitReader()
   } else if (key === 'arrowright' || key === 'pagedown' || (key === ' ' && !event.shiftKey && !(event.target instanceof HTMLButtonElement))) {
     event.preventDefault()
     reader.turn(1)

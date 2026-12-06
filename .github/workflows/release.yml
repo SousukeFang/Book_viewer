@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 应用版本，例如 0.1.0
+        description: 应用版本，例如 0.2.0
         required: true
         type: string
 
@@ -97,7 +97,16 @@ jobs:
             throw 'Installer checksum mismatch.'
           }
           $install = Join-Path $env:RUNNER_TEMP 'Jianye Smoke'
-          $result = Start-Process -FilePath $installer -ArgumentList "/S /D=$install" -Wait -PassThru
+          $upgrade = $env:RELEASE_VERSION -eq '0.2.0'
+          $initialInstaller = $installer
+          if ($upgrade) {
+            $initialInstaller = Join-Path $env:RUNNER_TEMP 'Jianye-v0.1.0-Setup.exe'
+            Invoke-WebRequest 'https://github.com/SousukeFang/Book_viewer/releases/download/v0.1.0/Jianye-Reader-0.1.0-win-x64-Setup.exe' -OutFile $initialInstaller
+            if ((Get-FileHash $initialInstaller -Algorithm SHA256).Hash -ne '24109b94616961ba1d97229607e899f4b3b9c4c3b919a00e281546a19078efca') {
+              throw 'Legacy installer checksum mismatch.'
+            }
+          }
+          $result = Start-Process -FilePath $initialInstaller -ArgumentList "/S /D=$install" -Wait -PassThru
           if ($result.ExitCode -ne 0 -or !(Test-Path "$install\Jianye Reader.exe") -or !(Test-Path "$install\Library")) {
             throw "Custom directory installation failed ($($result.ExitCode))."
           }
@@ -114,7 +123,10 @@ jobs:
           }
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9345 --remote-debugging-address=127.0.0.1'
           $env:JIANYE_STARTUP_REPORT = Join-Path $env:RUNNER_TEMP 'jianye-startup.txt'
-          foreach ($mode in @('first', 'restart')) {
+          $sentinel = "$install\Library\retention-test.txt"
+          Set-Content $sentinel 'retain this file'
+          $modes = if ($upgrade) { @('legacy', 'upgrade') } else { @('first', 'restart') }
+          foreach ($mode in $modes) {
             $reader = Start-Process "$install\Jianye Reader.exe" -PassThru
             try {
               $result = node test/desktop-smoke.mjs $mode 2>&1
@@ -124,18 +136,40 @@ jobs:
                 Write-Host "::error title=Native smoke test failed::$mode ($($reader.HasExited)) $startup $($result -join ' ')"
                 throw "Native desktop smoke test failed ($mode)."
               }
+              if ($mode -eq 'legacy') {
+                $oldIndex = (Get-FileHash "$install\Library\library.json").Hash
+                $oldAsset = (Get-ChildItem "$install\renderer\assets" -Filter 'index-*.js' | Select-Object -First 1).FullName
+                $ignoredDirectory = Join-Path $env:RUNNER_TEMP 'Unwanted Second Installation'
+                $result = Start-Process $installer -ArgumentList "/S /D=$ignoredDirectory" -Wait -PassThru
+                if ($result.ExitCode -ne 0 -or (Test-Path $ignoredDirectory)) {
+                  Write-Host "::error title=In-place upgrade failed::Installer exit code $($result.ExitCode); legacy still running $(!$reader.HasExited)"
+                  throw 'Upgrade did not use the registered directory.'
+                }
+                if ((Get-Item "$install\Jianye Reader.exe").VersionInfo.FileVersion -notlike "$env:RELEASE_VERSION.*") {
+                  throw 'The installed executable was not updated.'
+                }
+                if (!(Test-Path $sentinel) -or $oldIndex -ne (Get-FileHash "$install\Library\library.json").Hash) {
+                  throw 'The library changed during the upgrade.'
+                }
+                if ($oldAsset -and (Test-Path $oldAsset)) { throw 'Obsolete renderer files were left behind.' }
+              }
               if (!$reader.WaitForExit(12000)) { throw 'The app did not exit.' }
             } finally {
               if (!$reader.HasExited) { $reader.Kill() }
             }
           }
-          $sentinel = "$install\Library\retention-test.txt"
-          Set-Content $sentinel 'retain this file'
           $result = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           if ($result.ExitCode -ne 0 -or (Test-Path "$install\Jianye Reader.exe") -or !(Test-Path $sentinel)) {
             throw 'Application removal or retention of Library failed.'
           }
           if (!(Test-Path "$install\Library\library.json")) { throw 'Reading state was removed by the uninstaller.' }
+          if ($upgrade) {
+            $fresh = Join-Path $env:RUNNER_TEMP 'Jianye Fresh'
+            $result = Start-Process $installer -ArgumentList "/S /D=$fresh" -Wait -PassThru
+            if ($result.ExitCode -ne 0 -or !(Test-Path "$fresh\renderer\index.html") -or !(Test-Path "$fresh\Library")) {
+              throw 'Fresh installation of the new version did not complete.'
+            }
+          }
       - name: Publish GitHub Release
         shell: pwsh
         env:
